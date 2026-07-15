@@ -1675,10 +1675,10 @@ Minimum command to open a provisional account.
 
 ### ATTRIBUTE
 
-| name      | type   | multiplicity | confidentiality |
-|-----------+--------+--------------+-----------------|
-| identifier | string | 1            | personal        |
-| password   | string | 1            | secret          |
+| name       | type     | multiplicity | confidentiality | min-length | max-length |
+|------------+----------+--------------+-----------------+------------+------------|
+| identifier | token    | 1            | personal        | 1          | 320        |
+| password   | password | 1            | secret          | 1          | 1024       |
 
 ## UserRegister
 
@@ -1690,15 +1690,15 @@ Command to create a regular account in the standard user registration flow.
 
 ### ATTRIBUTE
 
-| name      | type   | multiplicity | confidentiality |
-|-----------+--------+--------------+-----------------|
-| name      | name   | 1            | personal        |
-| title     | title  | 1            | personal        |
-| loginName | UserAccountLoginName | 1            | personal        |
-| email      | email  | 1            | personal        |
-| password   | string | 1            | secret          |
-| locale     | locale   | ?            |                 |
-| timeZone   | timezone | ?            |                 |
+| name      | type                 | multiplicity | confidentiality | min-length | max-length |
+|-----------+----------------------+--------------+-----------------+------------+------------|
+| name      | name                 | 1            | personal        |            |            |
+| title     | title                | 1            | personal        |            |            |
+| loginName | UserAccountLoginName | 1            | personal        |            |            |
+| email     | email                | 1            | personal        |            |            |
+| password  | password             | 1            | secret          | 1          | 1024       |
+| locale    | locale               | ?            |                 |            |            |
+| timeZone  | timezone             | ?            |                 |            |            |
 
 ## UserPromoteToFormalRegistration
 
@@ -1710,10 +1710,10 @@ Command to promote an existing provisional account into formal state.
 
 ### ATTRIBUTE
 
-| name           | type     | multiplicity | confidentiality |
-|----------------+----------+--------------+-----------------|
-| userAccountId  | entityid | 1            |                 |
-| proofToken     | string   | 1            | secret          |
+| name          | type     | multiplicity | confidentiality | min-length | max-length |
+|---------------+----------+--------------+-----------------+------------+------------|
+| userAccountId | entityid | 1            |                 |            |            |
+| proofToken    | token    | 1            | secret          | 1          | 8192       |
 
 ## UserLogin
 
@@ -1725,10 +1725,10 @@ Authentication command for user sign-in.
 
 ### ATTRIBUTE
 
-| name      | type   | multiplicity | confidentiality |
-|-----------+--------+--------------+-----------------|
-| identifier | string | ?            | personal        |
-| password   | string | 1            | secret          |
+| name       | type     | multiplicity | confidentiality | min-length | max-length |
+|------------+----------+--------------+-----------------+------------+------------|
+| identifier | token    | ?            | personal        | 1          | 320        |
+| password   | password | 1            | secret          | 1          | 1024       |
 
 ## UserVerifyTwoFactorLogin
 
@@ -1740,10 +1740,10 @@ Command to complete a pending two-factor login challenge.
 
 ### ATTRIBUTE
 
-| name        | type   | multiplicity | confidentiality |
-|-------------+--------+--------------+-----------------|
-| challengeId | string | 1            | secret          |
-| code        | string | 1            | secret          |
+| name        | type  | multiplicity | confidentiality | min-length | max-length |
+|-------------+-------+--------------+-----------------+------------+------------|
+| challengeId | token | 1            | secret          | 1          | 255        |
+| code        | token | 1            | secret          | 1          | 256        |
 
 ## UserEnrollTwoFactor
 
@@ -1797,11 +1797,11 @@ Command to replace an existing password with a new one.
 
 ### ATTRIBUTE
 
-| name             | type     | multiplicity | confidentiality |
-|------------------+----------+--------------+-----------------|
-| userAccountId    | entityid | ?            |                 |
-| currentPassword  | string   | 1            | secret          |
-| newPassword      | string   | 1            | secret          |
+| name            | type     | multiplicity | confidentiality | min-length | max-length |
+|-----------------+----------+--------------+-----------------+------------+------------|
+| userAccountId   | entityid | ?            |                 |            |            |
+| currentPassword | password | 1            | secret          | 1          | 1024       |
+| newPassword     | password | 1            | secret          | 1          | 1024       |
 
 ## UserRequestPasswordReset
 
@@ -1827,10 +1827,10 @@ Command to confirm a password reset with an issued token and replacement passwor
 
 ### ATTRIBUTE
 
-| name        | type   | multiplicity | confidentiality |
-|-------------+--------+--------------+-----------------|
-| token       | string | 1            | secret          |
-| newPassword | string | 1            | secret          |
+| name        | type     | multiplicity | confidentiality | min-length | max-length |
+|-------------+----------+--------------+-----------------+------------+------------|
+| token       | token    | 1            | secret          | 1          | 8192       |
+| newPassword | password | 1            | secret          | 1          | 1024       |
 
 ## UserRefreshAccessToken
 
@@ -1842,9 +1842,9 @@ Command to exchange a refresh token for a new access token pair.
 
 ### ATTRIBUTE
 
-| name         | type   | multiplicity | confidentiality |
-|--------------+--------+--------------+-----------------|
-| refreshToken | string | 1            | secret          |
+| name         | type  | multiplicity | confidentiality | min-length | max-length |
+|--------------+-------+--------------+-----------------+------------+------------|
+| refreshToken | token | 1            | secret          | 1          | 8192       |
 
 ## UserVerifyMyEmail
 
@@ -1856,10 +1856,10 @@ Command to confirm the current account email address.
 
 ### ATTRIBUTE
 
-| name          | type     | multiplicity | confidentiality |
-|---------------+----------+--------------+-----------------|
-| userAccountId | entityid | ?            |                 |
-| proofToken    | string   | 1            | secret          |
+| name          | type     | multiplicity | confidentiality | min-length | max-length |
+|---------------+----------+--------------+-----------------+------------+------------|
+| userAccountId | entityid | ?            |                 |            |            |
+| proofToken    | token    | 1            | secret          | 1          | 8192       |
 
 ## UserVerifyMyPhone
 
@@ -1871,11 +1871,11 @@ Command to confirm the current account SMS contact.
 
 ### ATTRIBUTE
 
-| name          | type     | multiplicity | confidentiality |
-|---------------+----------+--------------+-----------------|
-| userAccountId | entityid | ?            |                 |
-| phoneNumber   | phone    | 1            | personal        |
-| proofToken    | string   | 1            | secret          |
+| name          | type     | multiplicity | confidentiality | min-length | max-length |
+|---------------+----------+--------------+-----------------+------------+------------|
+| userAccountId | entityid | ?            |                 |            |            |
+| phoneNumber   | phone    | 1            | personal        |            |            |
+| proofToken    | token    | 1            | secret          | 1          | 8192       |
 
 ## AdminCreateUserAccount
 
@@ -1887,13 +1887,13 @@ Administrative command to provision an account directly.
 
 ### ATTRIBUTE
 
-| name      | type   | multiplicity | confidentiality |
-|-----------+--------+--------------+-----------------|
-| name      | name   | 1            | personal        |
-| title     | title  | 1            | personal        |
-| email     | email  | 1            | personal        |
-| status    | UserAccountStatus | 1            |                 |
-| password  | string | 1            | secret          |
+| name     | type              | multiplicity | confidentiality | min-length | max-length |
+|----------+-------------------+--------------+-----------------+------------+------------|
+| name     | name              | 1            | personal        |            |            |
+| title    | title             | 1            | personal        |            |            |
+| email    | email             | 1            | personal        |            |            |
+| status   | UserAccountStatus | 1            |                 |            |            |
+| password | password          | 1            | secret          | 1          | 1024       |
 
 ## AdminUpdateUserStatus
 

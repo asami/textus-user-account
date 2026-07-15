@@ -1,8 +1,10 @@
 package org.simplemodeling.textus.useraccount
 
+import org.goldenport.datatype.{Password, Token}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
+import org.simplemodeling.textus.useraccount.value.UserLogin
 
 /*
  * @since   Jul. 16, 2026
@@ -69,18 +71,73 @@ final class OperationContractSpec extends AnyWordSpec with Matchers with GivenWh
       lookuplogin shouldBe "UserAccountLoginName"
       suspensionreason shouldBe "UserAccountSuspensionReason"
     }
+
+    "publish semantic request types and explicit input boundaries" in {
+      Given("the generated account operation metadata")
+      val component = UserAccountComponent()
+
+      When("authentication request parameters are inspected")
+      val expected = Vector(
+        ("provisionalRegistration", "identifier", "token", 1, 320),
+        ("provisionalRegistration", "password", "password", 1, 1024),
+        ("register", "password", "password", 1, 1024),
+        ("promoteToFormalRegistration", "proofToken", "token", 1, 8192),
+        ("login", "identifier", "token", 1, 320),
+        ("login", "password", "password", 1, 1024),
+        ("verifyTwoFactorLogin", "challengeId", "token", 1, 255),
+        ("verifyTwoFactorLogin", "code", "token", 1, 256),
+        ("refreshAccessToken", "refreshToken", "token", 1, 8192),
+        ("changePassword", "currentPassword", "password", 1, 1024),
+        ("changePassword", "newPassword", "password", 1, 1024),
+        ("confirmPasswordReset", "token", "token", 1, 8192),
+        ("confirmPasswordReset", "newPassword", "password", 1, 1024),
+        ("verifyMyEmail", "proofToken", "token", 1, 8192),
+        ("verifyMyPhone", "proofToken", "token", 1, 8192),
+        ("createUserAccount", "password", "password", 1, 1024)
+      )
+
+      Then("each parameter exposes one datatype and the same Web length contract")
+      expected.foreach { case (operationname, parametername, datatype, minlength, maxlength) =>
+        val parameter = _parameter(component, operationname, parametername)
+        parameter.datatype shouldBe datatype
+        parameter.validation.minLength shouldBe Some(minlength)
+        parameter.validation.maxLength shouldBe Some(maxlength)
+      }
+    }
+
+    "enforce semantic request bounds in generated constructors" in {
+      Given("valid semantic login credentials")
+      val identifier = Token("alice@example.com")
+      val password = Password("secret")
+
+      When("the generated login Value is constructed")
+      val login = UserLogin(Some(identifier), password)
+
+      Then("the semantic values are retained without primitive String fallback")
+      login.identifier.map(_.value) shouldBe Some("alice@example.com")
+      login.password.value shouldBe "secret"
+
+      And("the field-specific identifier limit is enforced")
+      an[IllegalArgumentException] should be thrownBy
+        UserLogin(Some(Token("a" * 321)), password)
+    }
   }
+
+  private def _parameter(
+    component: UserAccountComponent,
+    operationname: String,
+    parametername: String
+  ) =
+    component.operationDefinitions.find(_.name == operationname).flatMap(
+      _.parameters.find(_.name == parametername)
+    ).getOrElse(fail(s"$operationname.$parametername metadata is missing"))
 
   private def _parameter_datatype(
     component: UserAccountComponent,
     operationname: String,
     parametername: String
   ): String =
-    component.operationDefinitions.find(_.name == operationname).flatMap(
-      _.parameters.find(_.name == parametername)
-    ).map(_.datatype).getOrElse(
-      fail(s"$operationname.$parametername metadata is missing")
-    )
+    _parameter(component, operationname, parametername).datatype
 
   private def _contract(
     name: String,
