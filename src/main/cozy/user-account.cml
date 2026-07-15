@@ -1374,57 +1374,57 @@ List/search result projection.
 
 ### ATTRIBUTE
 
-| name  | type   | multiplicity |
-|-------+--------+--------------|
-| value | string | 1            |
+| name  | type   | multiplicity | min-length | max-length |
+|-------+--------+--------------+------------+------------|
+| value | string | 1            | 1          | 512        |
 
 ## UserAccountSuspendedBy
 
 ### ATTRIBUTE
 
-| name  | type   | multiplicity |
-|-------+--------+--------------|
-| value | string | 1            |
+| name  | type   | multiplicity | min-length | max-length |
+|-------+--------+--------------+------------+------------|
+| value | string | 1            | 1          | 255        |
 
 ## UserAccountSuspensionReason
 
 ### ATTRIBUTE
 
-| name  | type   | multiplicity |
-|-------+--------+--------------|
-| value | string | 1            |
+| name  | type   | multiplicity | min-length | max-length |
+|-------+--------+--------------+------------+------------|
+| value | string | 1            | 1          | 4096       |
 
 ## UserAccountPasswordHash
 
 ### ATTRIBUTE
 
-| name  | type   | multiplicity |
-|-------+--------+--------------|
-| value | string | 1            |
+| name  | type   | multiplicity | min-length | max-length |
+|-------+--------+--------------+------------+------------|
+| value | string | 1            | 1          | 1024       |
 
 ## UserAccountSessionReference
 
 ### ATTRIBUTE
 
-| name  | type   | multiplicity |
-|-------+--------+--------------|
-| value | string | 1            |
+| name  | type   | multiplicity | min-length | max-length |
+|-------+--------+--------------+------------+------------|
+| value | string | 1            | 1          | 255        |
 
 ## UserAccountTokenHash
 
 ### ATTRIBUTE
 
-| name  | type   | multiplicity |
-|-------+--------+--------------|
-| value | string | 1            |
+| name  | type   | multiplicity | min-length | max-length |
+|-------+--------+--------------+------------+------------|
+| value | string | 1            | 1          | 1024       |
 
 ## UserAccountClientId
 
 ### ATTRIBUTE
 
-| name  | type   | multiplicity |
-|-------+--------+--------------|
-| value | string | 1            |
+| name  | type   | multiplicity | min-length | max-length |
+|-------+--------+--------------+------------+------------|
+| value | string | 1            | 1          | 255        |
 
 ## UserAccountDeviceInfo
 
@@ -1438,9 +1438,9 @@ List/search result projection.
 
 ### ATTRIBUTE
 
-| name  | type   | multiplicity |
-|-------+--------+--------------|
-| value | string | 1            |
+| name  | type   | multiplicity | min-length | max-length |
+|-------+--------+--------------+------------+------------|
+| value | string | 1            | 1          | 4096       |
 
 # POWERTYPE
 
