@@ -1632,9 +1632,11 @@ Refresh-session token state owned by a user account.
 | ipAddress          | ip-address           | ?            | personal        |
 | userAgent          | UserAccountUserAgent | ?            | internal        |
 
-# COMMAND
+# VALUE
 
 ## UserProvisionalRegistration
+
+- input-kind :: COMMAND
 
 ### DESCRIPTION
 
@@ -1648,6 +1650,8 @@ Minimum command to open a provisional account.
 | password   | string | 1            | secret          |
 
 ## UserRegister
+
+- input-kind :: COMMAND
 
 ### DESCRIPTION
 
@@ -1667,6 +1671,8 @@ Command to create a regular account in the standard user registration flow.
 
 ## UserPromoteToFormalRegistration
 
+- input-kind :: COMMAND
+
 ### DESCRIPTION
 
 Command to promote an existing provisional account into formal state.
@@ -1679,6 +1685,8 @@ Command to promote an existing provisional account into formal state.
 | proofToken     | string   | 1            | secret          |
 
 ## UserLogin
+
+- input-kind :: COMMAND
 
 ### DESCRIPTION
 
@@ -1693,6 +1701,8 @@ Authentication command for user sign-in.
 
 ## UserVerifyTwoFactorLogin
 
+- input-kind :: COMMAND
+
 ### DESCRIPTION
 
 Command to complete a pending two-factor login challenge.
@@ -1706,6 +1716,8 @@ Command to complete a pending two-factor login challenge.
 
 ## UserEnrollTwoFactor
 
+- input-kind :: COMMAND
+
 ### DESCRIPTION
 
 Command to enroll the current account for optional two-factor authentication.
@@ -1717,6 +1729,8 @@ Command to enroll the current account for optional two-factor authentication.
 | userAccountId | entityid | ?            |
 
 ## UserLogout
+
+- input-kind :: COMMAND
 
 ### DESCRIPTION
 
@@ -1730,6 +1744,8 @@ Command to terminate current user session context.
 
 ## UserLogoutAll
 
+- input-kind :: COMMAND
+
 ### DESCRIPTION
 
 Command to terminate all user sessions for an account.
@@ -1741,6 +1757,8 @@ Command to terminate all user sessions for an account.
 | userAccountId | entityid | ?            |
 
 ## UserChangePassword
+
+- input-kind :: COMMAND
 
 ### DESCRIPTION
 
@@ -1756,6 +1774,8 @@ Command to replace an existing password with a new one.
 
 ## UserRequestPasswordReset
 
+- input-kind :: COMMAND
+
 ### DESCRIPTION
 
 Command to request a password reset token without revealing account existence.
@@ -1767,6 +1787,8 @@ Command to request a password reset token without revealing account existence.
 | email | email  | 1            | personal        |
 
 ## UserConfirmPasswordReset
+
+- input-kind :: COMMAND
 
 ### DESCRIPTION
 
@@ -1781,6 +1803,8 @@ Command to confirm a password reset with an issued token and replacement passwor
 
 ## UserRefreshAccessToken
 
+- input-kind :: COMMAND
+
 ### DESCRIPTION
 
 Command to exchange a refresh token for a new access token pair.
@@ -1792,6 +1816,8 @@ Command to exchange a refresh token for a new access token pair.
 | refreshToken | string | 1            | secret          |
 
 ## UserVerifyMyEmail
+
+- input-kind :: COMMAND
 
 ### DESCRIPTION
 
@@ -1806,6 +1832,8 @@ Command to confirm the current account email address.
 
 ## UserVerifyMyPhone
 
+- input-kind :: COMMAND
+
 ### DESCRIPTION
 
 Command to confirm the current account SMS contact.
@@ -1819,6 +1847,8 @@ Command to confirm the current account SMS contact.
 | proofToken    | string   | 1            | secret          |
 
 ## AdminCreateUserAccount
+
+- input-kind :: COMMAND
 
 ### DESCRIPTION
 
@@ -1836,6 +1866,8 @@ Administrative command to provision an account directly.
 
 ## AdminUpdateUserStatus
 
+- input-kind :: COMMAND
+
 ### DESCRIPTION
 
 Administrative command to mutate account status.
@@ -1850,6 +1882,8 @@ Administrative command to mutate account status.
 
 ## AdminDeleteUserAccount
 
+- input-kind :: COMMAND
+
 ### DESCRIPTION
 
 Administrative command to delete an account.
@@ -1860,9 +1894,9 @@ Administrative command to delete an account.
 |---------------+----------+--------------|
 | userAccountId | entityid | 1            |
 
-# QUERY
-
 ## UserGetMyAccount
+
+- input-kind :: QUERY
 
 ### DESCRIPTION
 
@@ -1876,6 +1910,8 @@ Query to obtain account data for the current user.
 
 ## UserLookupByLoginName
 
+- input-kind :: QUERY
+
 ### DESCRIPTION
 
 Query to resolve an active account by `loginName`.
@@ -1887,6 +1923,8 @@ Query to resolve an active account by `loginName`.
 | loginName | string | 1            |
 
 ## AdminListUserAccounts
+
+- input-kind :: QUERY
 
 ### DESCRIPTION
 
@@ -1900,8 +1938,6 @@ Administrative query to list accounts with optional filters.
 | email   | email  | ?            | personal        |
 | offset  | int    | ?            |                 |
 | limit   | int    | ?            |                 |
-
-# VALUE
 
 ## UserProvisionalRegistrationResult
 
