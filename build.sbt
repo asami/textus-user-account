@@ -1,11 +1,11 @@
 import org.goldenport.cozy.CozyPlugin.autoImport._
 import sbt.Keys.*
 
-val scala3Version = "3.3.7"
-val cncfVersion = "0.4.11"
+val scala3Version = "3.3.8"
+val cncfVersion = "0.5.1-SNAPSHOT"
 
 ThisBuild / organization := "org.textus"
-ThisBuild / version := "0.1.4"
+ThisBuild / version := "0.6.0-SNAPSHOT"
 
 lazy val root = (project in file("."))
   .enablePlugins(org.goldenport.cozy.CozyPlugin)
@@ -27,6 +27,8 @@ lazy val root = (project in file("."))
       "org.scalatest" %% "scalatest" % "3.2.19" % Test
     ),
     cozyManifestMetadata ++= Map(
+      "name" -> name.value,
+      "version" -> version.value,
       "component" -> "textus-user-account",
       "boundedContext" -> "identity",
       "domain" -> "user-account"

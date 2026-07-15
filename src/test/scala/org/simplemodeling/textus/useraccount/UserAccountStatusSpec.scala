@@ -14,10 +14,9 @@ import org.goldenport.cncf.directive.Query
 import org.goldenport.cncf.path.AliasResolver
 import org.goldenport.cncf.subsystem.Subsystem
 import org.goldenport.cncf.unitofwork.{CommitRecorder, UnitOfWork, UnitOfWorkInterpreter, UnitOfWorkOp}
-import org.goldenport.datatype.Name
 import org.goldenport.protocol.{Property, Request}
 import org.goldenport.protocol.operation.OperationResponse
-import org.goldenport.datatype.{Identifier, Name, ObjectId}
+import org.goldenport.datatype.{EmailAddress, Identifier, I18nTitle, Name, ObjectId, PhoneNumber}
 import org.simplemodeling.model.datatype.EntityId
 import org.simplemodeling.model.directive.{Condition, Update}
 import org.scalatest.matchers.should.Matchers
@@ -27,11 +26,12 @@ import org.simplemodeling.textus.useraccount.entity.{UserAccount => UserAccountE
 import org.simplemodeling.textus.useraccount.entity.create.{UserAccount => UserAccountCreateEntity}
 import org.simplemodeling.textus.useraccount.entity.query.{UserAccount => UserAccountQuery}
 import org.simplemodeling.textus.useraccount.entity.create.UserAccount.given
+import org.simplemodeling.textus.useraccount.datatype.{UserAccountExternalSubjectId, UserAccountLoginName, UserAccountSuspendedBy, UserAccountSuspensionReason}
 
 /*
  * @since   Apr.  6, 2026
  *  version Apr. 25, 2026
- * @version May.  8, 2026
+ * @version Jul. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
@@ -99,12 +99,12 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
     "require management privilege for management operations" in {
       {
         given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.User)
-        ComponentFactory.requireManagementPrivilege.toOption.isDefined shouldBe false
+        ComponentFactory.require_management_privilege.toOption.isDefined shouldBe false
       }
 
       {
         given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
-        ComponentFactory.requireManagementPrivilege.toOption.isDefined shouldBe true
+        ComponentFactory.require_management_privilege.toOption.isDefined shouldBe true
       }
     }
 
@@ -124,20 +124,20 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
       val condition = org.simplemodeling.textus.useraccount.entity.query.UserAccount(
         id = Condition.any[EntityId],
         name = Condition.any[Name],
-        title = Condition.any[String],
-        email = Condition.any[String],
-        loginName = Condition.any[String],
-        externalSubjectId = Condition.any[String],
+        title = Condition.any[I18nTitle],
+        email = Condition.any[EmailAddress],
+        loginName = Condition.any[UserAccountLoginName],
+        externalSubjectId = Condition.any[UserAccountExternalSubjectId],
         emailVerifiedAt = Condition.any[java.time.Instant],
-        phoneNumber = Condition.any[String],
-        locale = Condition.any[String],
-        timeZone = Condition.any[String],
+        phoneNumber = Condition.any[PhoneNumber],
+        locale = Condition.any[java.util.Locale],
+        timeZone = Condition.any[java.util.TimeZone],
         phoneVerifiedAt = Condition.any[java.time.Instant],
         lastLoginAt = Condition.any[java.time.Instant],
         passwordChangedAt = Condition.any[java.time.Instant],
         suspendedAt = Condition.any[java.time.Instant],
-        suspendedBy = Condition.any[String],
-        suspensionReason = Condition.any[String],
+        suspendedBy = Condition.any[UserAccountSuspendedBy],
+        suspensionReason = Condition.any[UserAccountSuspensionReason],
         status = Condition.any[UserAccountStatus]
       )
       val query = Query.plan(
@@ -196,7 +196,7 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
       operationDefinitions.find(_.name == "provisionalRegistration").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
       operationDefinitions.find(_.name == "register").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
       operationDefinitions.find(_.name == "login").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
-      operationDefinitions.find(_.name == "refreshAccessToken").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
+      operationDefinitions.find(_.name == "refreshAccessToken").flatMap(_.access.map(_.policy)) shouldBe Some("public")
       operationDefinitions.find(_.name == "logout").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
       operationDefinitions.find(_.name == "logoutAll").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
       operationDefinitions.find(_.name == "changePassword").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
@@ -205,9 +205,9 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
       operationDefinitions.find(_.name == "getMyAccount").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
     }
 
-    "keep refreshAccessToken as an anonymous entrypoint while token-family safety is enforced by runtime session checks" in {
+    "keep refreshAccessToken public while token-family safety is enforced by runtime session checks" in {
       val refresh = UserAccountComponent().operationDefinitions.find(_.name == "refreshAccessToken").getOrElse(fail("refreshAccessToken metadata missing"))
-      refresh.access.map(_.policy) shouldBe Some("anonymous_only")
+      refresh.access.map(_.policy) shouldBe Some("public")
       refresh.entityName shouldBe None
     }
 
@@ -342,6 +342,26 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
       ).toOption.isDefined shouldBe false
     }
 
+    "authorize an account owner from the stable public principal id without datastore lookup" in {
+      val fixture = _runtime_fixture()
+      val publicprincipalid = s"public_owner_${System.nanoTime}"
+      val userid = EntityId(
+        UserAccountQuery.collectionId.major,
+        UserAccountQuery.collectionId.minor,
+        UserAccountQuery.collectionId,
+        entropy = Some(publicprincipalid)
+      )
+      val ownerctx = _execution_context(
+        fixture,
+        _security_context(publicprincipalid, SecurityContext.Privilege.User)
+      )
+
+      ComponentFactory.authorizeOwnerOrManagerUserAccount(
+        org.goldenport.record.Record.dataAuto("userAccountId" -> userid.print),
+        org.goldenport.cncf.operation.CmlOperationAccess("owner_or_manager")
+      )(using ownerctx) shouldBe Consequence.unit
+    }
+
     "enforce manager-only authorization during direct action execution" in {
       val component = _component()
       val fixture = _runtime_fixture()
@@ -387,7 +407,7 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
           "User",
           "verifyMyPhone",
           "userAccountId" -> userId.print,
-          "phoneNumber" -> "09012345678",
+          "phoneNumber" -> "+819012345678",
           "proofToken" -> "phone-proof"
         )
       ).toOption.isDefined shouldBe true
@@ -398,7 +418,7 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
       val changes = ComponentFactory.statusUpdateFields(UserAccountStatus.Suspended, Some("policy_violation"))
       changes.status shouldBe Update.set(UserAccountStatus.Suspended)
       changes.suspendedBy.isSet shouldBe true
-      changes.suspensionReason shouldBe Update.set("policy_violation")
+      changes.suspensionReason shouldBe Update.set(UserAccountSuspensionReason("policy_violation"))
       changes.suspendedAt.isSet shouldBe true
       changes.resourceAttributes.activationStatus shouldBe Update.set(org.simplemodeling.model.statemachine.ActivationStatus.Deactivated)
     }
@@ -531,7 +551,7 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
       auditAttributes = AuditAttributes(),
       mediaAttributes = MediaAttributes(None, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
       contextualAttribute = ContextualAttributes(),
-      email = email,
+      email = EmailAddress.parse(email).TAKE,
       loginName = None,
       externalSubjectId = None,
       emailVerifiedAt = None,

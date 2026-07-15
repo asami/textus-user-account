@@ -18,6 +18,7 @@
             <p class="text-secondary" data-textus-role="subtitle">Use your login name or email to continue to the application.</p>
             <div id="login-error" class="alert alert-danger d-none" role="alert"></div>
             <form id="login-form" method="post">
+              <textus:hidden-context keys="pageContext.session.cookieName"></textus:hidden-context>
               <div class="mb-3" data-textus-field="username">
                 <label class="form-label" for="username">Login name or Email</label>
                 <input class="form-control" id="username" name="username" autocomplete="username" required>
@@ -63,6 +64,9 @@
       }
 
       function sessionCookieName(targetPath) {
+        const runtimeInput = document.querySelector('[name="pageContext.session.cookieName"]');
+        const runtimeName = runtimeInput ? runtimeInput.value : "";
+        if (runtimeName) return runtimeName;
         const match = (targetPath || "").match(/^\/web\/([^/?#]+)/);
         return "textus-session-" + normalizedSegment(match ? match[1] : "textus-user-account");
       }

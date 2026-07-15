@@ -3,14 +3,14 @@ package org.simplemodeling.textus.useraccount
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Instant
-import java.util.UUID
+import java.util.{Locale, TimeZone, UUID}
 import scala.collection.concurrent.TrieMap
 import scala.util.Random
 
 import cats.syntax.all.*
 import org.goldenport.Consequence
 import org.goldenport.configuration.ResolvedConfiguration
-import org.goldenport.datatype.Name
+import org.goldenport.datatype.{EmailAddress, I18nTitle, IpAddress, Name, PhoneNumber}
 import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId}
 import org.goldenport.protocol.operation.OperationResponse
 import org.goldenport.protocol.operation.OperationResponse.RecordResponse
@@ -21,18 +21,19 @@ import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentInit,
 import org.goldenport.cncf.CncfVersion
 import org.goldenport.cncf.config.RuntimeConfig
 import org.goldenport.cncf.context.{Capability, ExecutionContext, Principal, PrincipalId, SecurityContext, SecurityLevel, SessionContext, SubjectKind}
-import org.goldenport.cncf.datastore.{Query as DsQuery, QueryDirective as DsQueryDirective}
+import org.goldenport.cncf.datastore.{ComponentDataStore, Query as DsQuery, QueryDirective as DsQueryDirective}
 import org.goldenport.cncf.directive.Query
 import org.goldenport.cncf.entity.{EntityQuery, EntityStore}
 import org.goldenport.cncf.entity.runtime.{EntityMemoryPolicy, EntityRuntimePlan, PartitionStrategy, WorkingSetDefinition}
 import org.goldenport.cncf.operation.CmlOperationAccess
 import org.goldenport.cncf.messagedelivery.{DeliveryChannel, UnifiedMessage, MessageDeliveryProviderRuntime}
-import org.goldenport.cncf.security.{AuthenticationProvider, AuthenticationRequest, AuthenticationResult, OperationAccessPolicy, PublicPrincipalId, SessionId}
+import org.goldenport.cncf.security.{AuthenticationProvider, AuthenticationRequest, AuthenticationResult, OperationAccessPolicy, PublicPrincipalId, SecuritySubject, SessionId}
 import org.goldenport.cncf.unitofwork.{ExecUowM, UnitOfWorkAuthorization}
 import org.simplemodeling.model.directive.{Condition, Update}
 import org.simplemodeling.model.statemachine.ActivationStatus
 import org.simplemodeling.model.value.{ResourceAttributes, ResourceAttributesUpdate}
 
+import org.simplemodeling.textus.useraccount.datatype.{UserAccountClientId, UserAccountDeviceInfo, UserAccountExternalSubjectId, UserAccountLoginName, UserAccountPasswordHash, UserAccountSessionReference, UserAccountSuspendedBy, UserAccountSuspensionReason, UserAccountTokenHash, UserAccountUserAgent}
 import org.simplemodeling.textus.useraccount.entity.{AccessSession => AccessSessionEntity, Credential => CredentialEntity, RefreshSession => RefreshSessionEntity, UserAccount => UserAccountEntity, UserProfile => UserProfileEntity}
 import org.simplemodeling.textus.useraccount.entity.create.{AccessSession => AccessSessionCreate, Credential => CredentialCreate, RefreshSession => RefreshSessionCreate, UserAccount => UserAccountCreate}
 import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, Credential => CredentialQuery, RefreshSession => RefreshSessionQuery, UserAccount => UserAccountQuery, UserProfile => UserProfileQuery}
@@ -43,7 +44,8 @@ import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => Acc
  *  version Mar. 24, 2026
  *  version Apr. 25, 2026
  *  version May.  9, 2026
- * @version Jun. 18, 2026
+ *  version Jun. 18, 2026
+ * @version Jul. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePlanProvider:
@@ -331,18 +333,18 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
   private trait UserAccountActionSupport:
     self: org.goldenport.cncf.action.ActionCall =>
 
-    protected final def createUserAndCredential(
+    protected final def create_user_and_credential(
       record: Record,
       defaultStatus: Option[String]
     ): ExecUowM[OperationResponse] =
       val normalizedrecord = ComponentFactory.normalizeDataStoreRecord(record)
       for
-        password <- exec_from(requiredString(normalizedrecord, List("password")))
+        password <- exec_from(required_string(normalizedrecord, List("password")))
         userRecord0 <- exec_from(_with_registration_email(normalizedrecord))
         userRecord = _with_default_status(userRecord0, defaultStatus)
-        email <- exec_from(requiredString(userRecord, List("email")))
+        email <- exec_from(required_string(userRecord, List("email")))
         _ <- _require_email_available(email)
-        loginName <- exec_from(requiredString(userRecord, List("loginName")))
+        loginName <- exec_from(required_string(userRecord, List("loginName")))
         _ <- _require_login_name_available(loginName)
         status <- exec_from(_required_status(userRecord))
         _ <- exec_from(ComponentFactory.requireCreatableStatus(status))
@@ -359,7 +361,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         OperationResponse(created.toRecord)
 
-    protected final def updateUserStatus(
+    protected final def update_user_status(
       record: Record,
       forcedStatus: Option[String]
     ): ExecUowM[OperationResponse] =
@@ -375,12 +377,18 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
           userId,
           ComponentFactory.statusUpdateFields(targetStatus, suspensionReason)(using executionContext)
         )
+        _ <- if (ComponentFactory.isAuthenticatable(targetStatus))
+          exec_pure(())
+        else
+          _revoke_all_access_sessions(userId).flatMap(_ => _revoke_all_refresh_sessions(userId))
       yield
         OperationResponse.void
 
-    protected final def deleteUserAccount(record: Record): ExecUowM[OperationResponse] =
+    protected final def delete_user_account(record: Record): ExecUowM[OperationResponse] =
       for
         userId <- exec_from(_required_entity_id(record, List("userAccountId", "id")))
+        _ <- _revoke_all_access_sessions(userId)
+        _ <- _revoke_all_refresh_sessions(userId)
         credentials <- _credentials_for_user(userId)
         _ <- _delete_credentials(credentials)
         _ <- exec_from(_remove_logged_in_user(userId))
@@ -388,30 +396,31 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         OperationResponse.void
 
-    protected final def listUserAccounts(record: Record): ExecUowM[OperationResponse] =
+    protected final def list_user_accounts(record: Record): ExecUowM[OperationResponse] =
       for
         status <- exec_from(_optional_status(record))
         email <- exec_from(_optional_string(record, List("email")))
+        emailAddress <- exec_from(email.traverse(EmailAddress.parse))
         loginName <- exec_from(_optional_string(record, List("loginName")))
         offset <- exec_from(_optional_int(record, List("offset")))
         limit <- exec_from(_optional_int(record, List("limit")))
         condition = UserAccountQuery(
           id = Condition.any[EntityId],
           name = Condition.any[Name],
-          title = Condition.any[String],
-          email = email.map(Condition.is[String]).getOrElse(Condition.any[String]),
-          loginName = loginName.map(Condition.is[String]).getOrElse(Condition.any[String]),
-          externalSubjectId = Condition.any[String],
+          title = Condition.any[I18nTitle],
+          email = emailAddress.map(Condition.is[EmailAddress]).getOrElse(Condition.any[EmailAddress]),
+          loginName = loginName.map(UserAccountLoginName.apply).map(Condition.is[UserAccountLoginName]).getOrElse(Condition.any[UserAccountLoginName]),
+          externalSubjectId = Condition.any[UserAccountExternalSubjectId],
           emailVerifiedAt = Condition.any[Instant],
-          phoneNumber = Condition.any[String],
-          locale = Condition.any[String],
-          timeZone = Condition.any[String],
+          phoneNumber = Condition.any[PhoneNumber],
+          locale = Condition.any[Locale],
+          timeZone = Condition.any[TimeZone],
           phoneVerifiedAt = Condition.any[Instant],
           lastLoginAt = Condition.any[Instant],
           passwordChangedAt = Condition.any[Instant],
           suspendedAt = Condition.any[Instant],
-          suspendedBy = Condition.any[String],
-          suspensionReason = Condition.any[String],
+          suspendedBy = Condition.any[UserAccountSuspendedBy],
+          suspensionReason = Condition.any[UserAccountSuspensionReason],
           status = status.map(Condition.is[UserAccountStatus]).getOrElse(Condition.any[UserAccountStatus])
         )
         query = Query.plan(condition, limit = limit, offset = offset)
@@ -421,24 +430,24 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
 
     protected final def login(record: Record): ExecUowM[OperationResponse] =
       for
-        identifier <- exec_from(requiredString(record, List("identifier", "username", "email", "loginName", "handle")))
-        password <- exec_from(requiredString(record, List("password")))
+        identifier <- exec_from(required_string(record, List("identifier", "username", "email", "loginName", "handle")))
+        password <- exec_from(required_string(record, List("password")))
         user <- _user_by_login_identifier(identifier)
-        _ <- exec_from(ComponentFactory.requireAuthenticatable(user.status))
+        _ <- exec_from(ComponentFactory.requireAuthenticatable(user))
         credential <- _credential_by_user_and_password(user.id, password)
         response <-
           if ComponentFactory.isTwoFactorEnrolled(user.id) then
             for
-              challenge <- exec_from(ComponentFactory._issue_two_factor_login_challenge(user.id, user.email, user.loginName.getOrElse(user.email)))
+              challenge <- exec_from(ComponentFactory._issue_two_factor_login_challenge(user.id, user.email.value, user.loginName.map(_.value).getOrElse(user.email.value)))
               _ <- exec_from(_send_email_notification(
-                recipient = user.email,
+                recipient = user.email.value,
                 subject = "Your Textus verification code",
                 body = s"Use verification code ${challenge.code}. Challenge ID: ${challenge.challengeId}.",
                 templateId = Some("two-factor-login"),
                 attributes = Map(
                   "challengeId" -> challenge.challengeId,
                   "code" -> challenge.code,
-                  "handle" -> user.loginName.getOrElse(user.email)
+                  "handle" -> user.loginName.map(_.value).getOrElse(user.email.value)
                 )
               ))
             yield
@@ -468,7 +477,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         OperationResponse.void
 
-    protected final def logoutAll(record: Record): ExecUowM[OperationResponse] =
+    protected final def logout_all(record: Record): ExecUowM[OperationResponse] =
       for
         userId <- exec_from(_required_entity_id(record, List("userAccountId", "id")))
         _ <- _revoke_all_access_sessions(userId)
@@ -477,28 +486,30 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         OperationResponse.void
 
-    protected final def refreshAccessToken(record: Record): ExecUowM[OperationResponse] =
+    protected final def refresh_access_token(record: Record): ExecUowM[OperationResponse] =
       for
-        refreshToken <- exec_from(requiredString(record, List("refreshToken")))
+        refreshToken <- exec_from(required_string(record, List("refreshToken")))
         refreshSession <- _active_refresh_session_by_token(refreshToken)
+        user <- entity_load[UserAccountEntity](refreshSession.userAccountId)
+        _ <- exec_from(ComponentFactory.requireAuthenticatable(user))
         _ <- _revoke_refresh_session_as_rotated(refreshSession.id)
         refreshIssued <- _issue_refresh_session(
           refreshSession.userAccountId,
           None,
-          _client_id_from_security_context().orElse(refreshSession.clientId),
-          _device_info_from_security_context().orElse(refreshSession.deviceInfo),
-          _ip_address_from_security_context().orElse(refreshSession.ipAddress),
-          _user_agent_from_security_context().orElse(refreshSession.userAgent),
+          _client_id_from_security_context().orElse(refreshSession.clientId.map(_.value)),
+          _device_info_from_security_context().orElse(refreshSession.deviceInfo.map(_.value)),
+          _ip_address_from_security_context().orElse(refreshSession.ipAddress.map(_.value)),
+          _user_agent_from_security_context().orElse(refreshSession.userAgent.map(_.value)),
           predecessor = Some(refreshSession.id)
         )
         accessIssued <- _issue_access_session(
           refreshSession.userAccountId,
           None,
           Some(refreshIssued.sessionId),
-          _client_id_from_security_context().orElse(refreshSession.clientId),
-          _device_info_from_security_context().orElse(refreshSession.deviceInfo),
-          _ip_address_from_security_context().orElse(refreshSession.ipAddress),
-          _user_agent_from_security_context().orElse(refreshSession.userAgent)
+          _client_id_from_security_context().orElse(refreshSession.clientId.map(_.value)),
+          _device_info_from_security_context().orElse(refreshSession.deviceInfo.map(_.value)),
+          _ip_address_from_security_context().orElse(refreshSession.ipAddress.map(_.value)),
+          _user_agent_from_security_context().orElse(refreshSession.userAgent.map(_.value))
         )
         _ <- exec_from(_add_logged_in_user_for_user_id(refreshSession.userAccountId))
       yield
@@ -513,11 +524,11 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
           )
         )
 
-    protected final def changePassword(record: Record): ExecUowM[OperationResponse] =
+    protected final def change_password(record: Record): ExecUowM[OperationResponse] =
       for
         userId <- exec_from(_required_entity_id(record, List("userAccountId", "id")))
-        current <- exec_from(requiredString(record, List("currentPassword")))
-        next <- exec_from(requiredString(record, List("newPassword")))
+        current <- exec_from(required_string(record, List("currentPassword")))
+        next <- exec_from(required_string(record, List("newPassword")))
         credential <- _credential_by_user_and_password(userId, current)
         patch <- exec_from(CredentialUpdate.createC(Record.dataAuto("passwordHash" -> _password_hash(next))))
         _ <- entity_update(credential.id, patch)
@@ -527,53 +538,53 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         OperationResponse.void
 
-    protected final def getMyAccount(record: Record): ExecUowM[OperationResponse] =
+    protected final def get_my_account(record: Record): ExecUowM[OperationResponse] =
       for
         userId <- exec_from(_current_user_id(record))
         user <- entity_load[UserAccountEntity](userId)
       yield
         OperationResponse(_public_user_record(user))
 
-    protected final def verifyMyEmail(record: Record): ExecUowM[OperationResponse] =
+    protected final def verify_my_email(record: Record): ExecUowM[OperationResponse] =
       for
         userId <- exec_from(_current_user_id(record))
         user <- _raw_user_account_record(userId)
-        proofToken <- exec_from(requiredString(record, List("proofToken")))
+        proofToken <- exec_from(required_string(record, List("proofToken")))
         _ <- exec_from(ComponentFactory.requirePromotionProofToken(proofToken))
         _ <- exec_from(ComponentFactory.requireEmailVerificationPending(user))
         _ <- _update_email_verified_at(userId)
       yield
         OperationResponse.void
 
-    protected final def verifyMyPhone(record: Record): ExecUowM[OperationResponse] =
+    protected final def verify_my_phone(record: Record): ExecUowM[OperationResponse] =
       for
         userId <- exec_from(_current_user_id(record))
         user <- _raw_user_account_record(userId)
-        phoneNumber <- exec_from(requiredString(record, List("phoneNumber")))
-        proofToken <- exec_from(requiredString(record, List("proofToken")))
+        phoneNumber <- exec_from(required_string(record, List("phoneNumber")))
+        proofToken <- exec_from(required_string(record, List("proofToken")))
         _ <- exec_from(ComponentFactory.requirePromotionProofToken(proofToken))
         _ <- exec_from(ComponentFactory.requirePhoneVerificationPending(user, phoneNumber))
         _ <- _update_phone_verification(userId, phoneNumber)
       yield
         OperationResponse.void
 
-    protected final def requestPasswordReset(record: Record): ExecUowM[OperationResponse] =
+    protected final def request_password_reset(record: Record): ExecUowM[OperationResponse] =
       for
-        email <- exec_from(requiredString(record, List("email", "identifier")))
+        email <- exec_from(required_string(record, List("email", "identifier")))
         _users <- _raw_user_accounts_by_email(email)
         _ <- _users.headOption match
           case Some(user) =>
             for
-              _ <- exec_from(ComponentFactory.requireAuthenticatable(user.status))
-              token <- exec_from(ComponentFactory._issue_password_reset_token(user.id, user.email, user.loginName.getOrElse(user.email)))
+              _ <- exec_from(ComponentFactory.requireAuthenticatable(user))
+              token <- exec_from(ComponentFactory._issue_password_reset_token(user.id, user.email.value, user.loginName.map(_.value).getOrElse(user.email.value)))
               _ <- exec_from(_send_email_notification(
-                recipient = user.email,
+                recipient = user.email.value,
                 subject = "Reset your Textus password",
                 body = s"Open /web/textus-user-account/password-reset/confirm?token=${token.token} to continue.",
                 templateId = Some("password-reset"),
                 attributes = Map(
                   "resetToken" -> token.token,
-                  "handle" -> user.loginName.getOrElse(user.email)
+                  "handle" -> user.loginName.map(_.value).getOrElse(user.email.value)
                 )
               ))
             yield
@@ -582,10 +593,10 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         OperationResponse(Record.data("accepted" -> true))
 
-    protected final def confirmPasswordReset(record: Record): ExecUowM[OperationResponse] =
+    protected final def confirm_password_reset(record: Record): ExecUowM[OperationResponse] =
       for
-        token <- exec_from(requiredString(record, List("token", "resetToken")))
-        next <- exec_from(requiredString(record, List("newPassword", "password")))
+        token <- exec_from(required_string(record, List("token", "resetToken")))
+        next <- exec_from(required_string(record, List("newPassword", "password")))
         reset <- exec_from(ComponentFactory._consume_password_reset_token(token))
         credentials <- _raw_credentials_by_user(reset.userId)
         credential <- exec_from(_first_or_failure(credentials, s"credential not found for user: ${reset.userId.print}"))
@@ -599,26 +610,26 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         OperationResponse(Record.data("reset" -> true))
 
-    protected final def _enroll_two_factor(record: Record): ExecUowM[OperationResponse] =
+    protected final def enroll_two_factor(record: Record): ExecUowM[OperationResponse] =
       for
         userId <- exec_from(_current_user_id(record))
         userRecord <- _raw_user_account_record(userId)
         user <- exec_from(UserAccountEntity.createC(userRecord))
-        _ <- exec_from(ComponentFactory._enroll_two_factor(user.id, user.email, user.loginName.getOrElse(user.email)))
+        _ <- exec_from(ComponentFactory._enroll_two_factor(user.id, user.email.value, user.loginName.map(_.value).getOrElse(user.email.value)))
         _ <- exec_from(_send_email_notification(
-          recipient = user.email,
+          recipient = user.email.value,
           subject = "Two-factor authentication enabled",
-          body = s"Email verification codes are now required for ${user.loginName.getOrElse(user.email)}.",
+          body = s"Email verification codes are now required for ${user.loginName.map(_.value).getOrElse(user.email.value)}.",
           templateId = Some("two-factor-enrolled"),
-          attributes = Map("handle" -> user.loginName.getOrElse(user.email))
+          attributes = Map("handle" -> user.loginName.map(_.value).getOrElse(user.email.value))
         ))
       yield
         OperationResponse(Record.data("enrolled" -> true, "channel" -> "email"))
 
-    protected final def verifyTwoFactorLogin(record: Record): ExecUowM[OperationResponse] =
+    protected final def verify_two_factor_login(record: Record): ExecUowM[OperationResponse] =
       for
-        challengeId <- exec_from(requiredString(record, List("challengeId")))
-        code <- exec_from(requiredString(record, List("code", "verificationCode")))
+        challengeId <- exec_from(required_string(record, List("challengeId")))
+        code <- exec_from(required_string(record, List("code", "verificationCode")))
         challenge <- exec_from(ComponentFactory._verify_two_factor_login_challenge(challengeId, code))
         userRecord <- _raw_user_account_record(challenge.userId)
         user <- exec_from(UserAccountEntity.createC(userRecord))
@@ -628,8 +639,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         response
 
-    protected final def requireManagementPrivilege(): Consequence[Unit] =
-      ComponentFactory.requireManagementPrivilege(using executionContext)
+    protected final def require_management_privilege(): Consequence[Unit] =
+      ComponentFactory.require_management_privilege(using executionContext)
 
     private def _with_default_status(record: Record, defaultstatus: Option[String]): Record =
       defaultstatus match
@@ -642,7 +653,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       if _has_string_value(record, List("email")) then
         Consequence.success(record)
       else
-        requiredString(record, List("identifier")).map { identifier =>
+        required_string(record, List("identifier")).map { identifier =>
           record ++ Record.data("email" -> identifier)
         }
 
@@ -666,13 +677,9 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     private def _raw_user_accounts_by_login_name(loginname: String): ExecUowM[Vector[UserAccountEntity]] =
       for
         records <- _raw_records(UserAccountQuery.collectionId)
-        _users <- exec_from(
-          records
-            .filter(_.getString("loginName").contains(loginname))
-            .traverse(UserAccountEntity.createC)
-        )
+        users <- exec_from(records.traverse(UserAccountEntity.createC))
       yield
-        _users
+        users.filter(_.loginName.exists(_.value == loginname))
 
     private def _user_by_login_name(loginname: String): ExecUowM[UserAccountEntity] =
       for
@@ -746,13 +753,13 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
         )
 
     private def _public_user_record(user: UserAccountEntity): Record =
-      ComponentFactory.normalizeDataStoreRecord(user.toRecord()) ++ Record.data("handle" -> user.loginName.orNull)
+      ComponentFactory.normalizeDataStoreRecord(user.toRecord()) ++ Record.data("handle" -> user.loginName.map(_.value).orNull)
 
-    protected final def lookupUserByLoginName(record: Record): ExecUowM[OperationResponse] =
+    protected final def lookup_user_by_login_name(record: Record): ExecUowM[OperationResponse] =
       for
-        loginName <- exec_from(requiredString(record, List("loginName")))
+        loginName <- exec_from(required_string(record, List("loginName")))
         user <- _user_by_login_name(loginName)
-        _ <- exec_from(ComponentFactory.requireAuthenticatable(user.status))
+        _ <- exec_from(ComponentFactory.requireAuthenticatable(user))
       yield
         OperationResponse(_public_user_record(user))
 
@@ -760,9 +767,9 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       val query = CredentialQuery(
         id = Condition.any[EntityId],
         name = Condition.any[Name],
-        title = Condition.any[String],
+        title = Condition.any[I18nTitle],
         userAccountId = Condition.is(userid),
-        passwordHash = Condition.any[String]
+        passwordHash = Condition.any[UserAccountPasswordHash]
       )
       entity_search[CredentialEntity](CredentialQuery.collectionId, Query(query)).map(_.data)
 
@@ -770,18 +777,18 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       val query = AccessSessionQuery(
         id = Condition.any[EntityId],
         name = Condition.any[Name],
-        title = Condition.any[String],
+        title = Condition.any[I18nTitle],
         userAccountId = Condition.is(userid),
-        refreshSessionId = Condition.any[String],
-        tokenHash = Condition.any[String],
+        refreshSessionId = Condition.any[UserAccountSessionReference],
+        tokenHash = Condition.any[UserAccountTokenHash],
         issuedAt = Condition.any[Instant],
         expiresAt = Condition.any[Instant],
         revokedAt = Condition.any[Instant],
         lastAccessedAt = Condition.any[Instant],
-        clientId = Condition.any[String],
-        deviceInfo = Condition.any[String],
-        ipAddress = Condition.any[String],
-        userAgent = Condition.any[String]
+        clientId = Condition.any[UserAccountClientId],
+        deviceInfo = Condition.any[UserAccountDeviceInfo],
+        ipAddress = Condition.any[IpAddress],
+        userAgent = Condition.any[UserAccountUserAgent]
       )
       entity_search[AccessSessionEntity](AccessSessionQuery.collectionId, Query(query)).map(_.data)
 
@@ -789,18 +796,18 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       val query = RefreshSessionQuery(
         id = Condition.any[EntityId],
         name = Condition.any[Name],
-        title = Condition.any[String],
+        title = Condition.any[I18nTitle],
         userAccountId = Condition.is(userid),
-        successorSessionId = Condition.any[String],
-        tokenHash = Condition.any[String],
+        successorSessionId = Condition.any[UserAccountSessionReference],
+        tokenHash = Condition.any[UserAccountTokenHash],
         issuedAt = Condition.any[Instant],
         expiresAt = Condition.any[Instant],
         revokedAt = Condition.any[Instant],
         rotatedAt = Condition.any[Instant],
-        clientId = Condition.any[String],
-        deviceInfo = Condition.any[String],
-        ipAddress = Condition.any[String],
-        userAgent = Condition.any[String]
+        clientId = Condition.any[UserAccountClientId],
+        deviceInfo = Condition.any[UserAccountDeviceInfo],
+        ipAddress = Condition.any[IpAddress],
+        userAgent = Condition.any[UserAccountUserAgent]
       )
       entity_search[RefreshSessionEntity](RefreshSessionQuery.collectionId, Query(query)).map(_.data)
 
@@ -817,26 +824,18 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     private def _raw_user_accounts_by_email(email: String): ExecUowM[Vector[UserAccountEntity]] =
       for
         records <- _raw_records(UserAccountQuery.collectionId)
-        _users <- exec_from(
-          records
-            .filter(_.getString("email").contains(email))
-            .traverse(UserAccountEntity.createC)
-        )
+        users <- exec_from(records.traverse(UserAccountEntity.createC))
       yield
-        _users
+        users.filter(_.email.value == email)
 
     private def _raw_credentials_by_user(
       userId: EntityId
     ): ExecUowM[Vector[CredentialEntity]] =
       for
         records <- _raw_records(CredentialQuery.collectionId)
-        credentials <- exec_from(
-          records
-            .filter(_.getString("userAccountId").contains(userId.print))
-            .traverse(CredentialEntity.createC)
-        )
+        credentials <- exec_from(records.traverse(CredentialEntity.createC))
       yield
-        credentials
+        credentials.filter(_.userAccountId == userId)
 
     private def _raw_credentials_by_user_and_password(
       userId: EntityId,
@@ -844,70 +843,48 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     ): ExecUowM[Vector[CredentialEntity]] =
       for
         records <- _raw_records(CredentialQuery.collectionId)
-        credentials <- exec_from(
-          records
-            .filter(r =>
-              r.getString("userAccountId").contains(userId.print) &&
-                r.getString("passwordHash").contains(hashedPassword)
-            )
-            .traverse(CredentialEntity.createC)
-        )
+        credentials <- exec_from(records.traverse(CredentialEntity.createC))
       yield
-        credentials
+        credentials.filter(x => x.userAccountId == userId && x.passwordHash.value == hashedPassword)
 
     private def _raw_access_sessions_by_token_hash(
       hashedToken: String
     ): ExecUowM[Vector[AccessSessionEntity]] =
       for
         records <- _raw_records(AccessSessionQuery.collectionId)
-        sessions <- exec_from(
-          records
-            .filter(_.getString("tokenHash").contains(hashedToken))
-            .traverse(AccessSessionEntity.createC)
-        )
+        sessions <- exec_from(records.traverse(AccessSessionEntity.createC))
       yield
-        sessions
+        sessions.filter(_.tokenHash.value == hashedToken)
 
     private def _raw_refresh_sessions_by_token_hash(
       hashedToken: String
     ): ExecUowM[Vector[RefreshSessionEntity]] =
       for
         records <- _raw_records(RefreshSessionQuery.collectionId)
-        sessions <- exec_from(
-          records
-            .filter(_.getString("tokenHash").contains(hashedToken))
-            .traverse(RefreshSessionEntity.createC)
-        )
+        sessions <- exec_from(records.traverse(RefreshSessionEntity.createC))
       yield
-        sessions
+        sessions.filter(_.tokenHash.value == hashedToken)
 
     private def _raw_access_sessions_for_user(
       userId: EntityId
     ): ExecUowM[Vector[AccessSessionEntity]] =
       for
         records <- _raw_records(AccessSessionQuery.collectionId)
-        sessions <- exec_from(
-          records
-            .filter(_.getString("userAccountId").contains(userId.print))
-            .traverse(AccessSessionEntity.createC)
-        )
+        sessions <- exec_from(records.traverse(AccessSessionEntity.createC))
       yield
-        sessions
+        sessions.filter(_.userAccountId == userId)
 
     private def _raw_refresh_sessions_for_user(
       userId: EntityId
     ): ExecUowM[Vector[RefreshSessionEntity]] =
       for
         records <- _raw_records(RefreshSessionQuery.collectionId)
-        sessions <- exec_from(
-          records
-            .filter(_.getString("userAccountId").contains(userId.print))
-            .traverse(RefreshSessionEntity.createC)
-        )
+        sessions <- exec_from(records.traverse(RefreshSessionEntity.createC))
       yield
-        sessions
+        sessions.filter(_.userAccountId == userId)
 
     private def _raw_user_account_record(userid: EntityId): ExecUowM[Record] =
+      ensure_component_application_datastore()
       exec_from {
         for
           cid <- executionContext.entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId)
@@ -924,6 +901,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       }
 
     private def _raw_records(collectionid: org.simplemodeling.model.datatype.EntityCollectionId): ExecUowM[Vector[Record]] =
+      ensure_component_application_datastore()
       exec_from {
         for
           cid <- executionContext.entityStoreSpace.dataStoreCollection(collectionid)
@@ -942,7 +920,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
 
     private def _delete_credentials(credentials: Vector[CredentialEntity]): ExecUowM[Unit] =
       credentials.foldLeft(exec_pure(())) { (z, credential) =>
-        z.flatMap(_ => entity_delete(credential.id))
+        z.flatMap(_ => entity_delete_hard(credential.id))
       }
 
     private def _revoke_all_access_sessions(userid: EntityId): ExecUowM[Unit] =
@@ -1026,25 +1004,51 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
         ComponentFactory.IssuedRefreshSession(created.id, rawToken)
 
     private def _require_current_access_session(userid: EntityId): ExecUowM[AccessSessionEntity] =
-      _current_access_token() match
-        case Some(token) =>
+      _current_access_session_id() match
+        case Some(sessionid) =>
           for
-            sessions <- _raw_access_sessions_by_token_hash(_token_hash(token))
-            session <- exec_from(
-              sessions.find(session => session.userAccountId == userid && ComponentFactory._is_active_access_session(session)) match
-                case Some(x) => Consequence.success(x)
-                case None => Consequence.securityAuthenticationRequired("No current access session matches the target account.")
-            )
+            session <- entity_load[AccessSessionEntity](sessionid)
+            _ <- exec_from(_require_matching_active_access_session(userid, session))
           yield
             session
         case None =>
-          exec_from(Consequence.securityAuthenticationRequired("No current access token is available for logout."))
+          _current_access_token() match
+            case Some(token) =>
+              for
+                sessions <- _raw_access_sessions_by_token_hash(_token_hash(token))
+                session <- exec_from(
+                  sessions.find(session => session.userAccountId == userid && ComponentFactory._is_active_access_session(session)) match
+                    case Some(x) => Consequence.success(x)
+                    case None => Consequence.securityAuthenticationRequired("No current access session matches the target account.")
+                )
+              yield
+                session
+            case None =>
+              exec_from(Consequence.securityAuthenticationRequired("No current access session is available for logout."))
+
+    private def _current_access_session_id(): Option[EntityId] =
+      executionContext.security.session
+        .filter(_.tokenKind.forall(_.equalsIgnoreCase("access")))
+        .flatMap(_.sessionId)
+        .filter(_.trim.nonEmpty)
+        .flatMap(EntityId.parse(_).toOption)
+
+    private def _require_matching_active_access_session(
+      userid: EntityId,
+      session: AccessSessionEntity
+    ): Consequence[Unit] =
+      if (session.userAccountId != userid)
+        Consequence.securityPermissionDenied("Current access session does not belong to the target account.")
+      else if (!ComponentFactory._is_active_access_session(session))
+        Consequence.securityAuthenticationRequired("Current access session is not active.")
+      else
+        Consequence.unit
 
     private def _revoke_linked_refresh_session(accesssession: AccessSessionEntity): ExecUowM[Unit] =
       accesssession.refreshSessionId match
         case Some(refreshId) =>
           for
-            id <- exec_from(EntityId.parse(refreshId))
+            id <- exec_from(EntityId.parse(refreshId.value))
             _ <- _revoke_refresh_session(id)
           yield
             ()
@@ -1316,7 +1320,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
         .foreach(_.remove(userid))
       Consequence.unit
 
-    protected final def requiredString(record: Record, keys: List[String]): Consequence[String] =
+    protected final def required_string(record: Record, keys: List[String]): Consequence[String] =
       _record_get_as_c[String](record, keys).flatMap(v => Consequence.successOrPropertyNotFound(keys.head, v))
 
     private def _required_entity_id(record: Record, keys: List[String]): Consequence[EntityId] =
@@ -1367,14 +1371,14 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     override val action: UserService.UserProvisionalRegistration
   ) extends UserService.ProvisionalRegistrationActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      createUserAndCredential(action.record, Some("provisional"))
+      create_user_and_credential(action.record, Some("provisional"))
 
   private final case class RegisterActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserRegister
   ) extends UserService.RegisterActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      createUserAndCredential(action.record, Some("registered"))
+      create_user_and_credential(action.record, Some("registered"))
 
   private final case class PromoteToFormalRegistrationActionCallImpl(
     core: ActionCall.Core,
@@ -1382,9 +1386,9 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
   ) extends UserService.PromoteToFormalRegistrationActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
       for
-        proofToken <- exec_from(requiredString(action.record, List("proofToken")))
+        proofToken <- exec_from(required_string(action.record, List("proofToken")))
         _ <- exec_from(ComponentFactory.requirePromotionProofToken(proofToken))
-        response <- updateUserStatus(action.record, Some("formal"))
+        response <- update_user_status(action.record, Some("formal"))
       yield
         response
 
@@ -1407,14 +1411,14 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     override val action: UserService.UserLogoutAll
   ) extends UserService.LogoutAllActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      logoutAll(action.record)
+      logout_all(action.record)
 
   private final case class RefreshAccessTokenActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserRefreshAccessToken
   ) extends UserService.RefreshAccessTokenActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      refreshAccessToken(action.record)
+      refresh_access_token(action.record)
 
   private final case class LoadUserProfileViewActionCallImpl(
     core: ActionCall.Core,
@@ -1436,63 +1440,63 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     override val action: UserService.UserChangePassword
   ) extends UserService.ChangePasswordActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      changePassword(action.record)
+      change_password(action.record)
 
   private final case class GetMyAccountActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserGetMyAccount
   ) extends UserService.GetMyAccountActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      getMyAccount(action.record)
+      get_my_account(action.record)
 
   private final case class LookupUserByLoginNameActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserLookupByLoginName
   ) extends UserService.LookupUserByLoginNameActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      lookupUserByLoginName(action.record)
+      lookup_user_by_login_name(action.record)
 
   private final case class VerifyMyEmailActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserVerifyMyEmail
   ) extends UserService.VerifyMyEmailActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      verifyMyEmail(action.record)
+      verify_my_email(action.record)
 
   private final case class VerifyMyPhoneActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserVerifyMyPhone
   ) extends UserService.VerifyMyPhoneActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      verifyMyPhone(action.record)
+      verify_my_phone(action.record)
 
   private final case class RequestPasswordResetActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserRequestPasswordReset
   ) extends UserService.RequestPasswordResetActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      requestPasswordReset(action.record)
+      request_password_reset(action.record)
 
   private final case class ConfirmPasswordResetActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserConfirmPasswordReset
   ) extends UserService.ConfirmPasswordResetActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      confirmPasswordReset(action.record)
+      confirm_password_reset(action.record)
 
   private final case class EnrollTwoFactorActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserEnrollTwoFactor
   ) extends UserService.EnrollTwoFactorActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      _enroll_two_factor(action.record)
+      enroll_two_factor(action.record)
 
   private final case class VerifyTwoFactorLoginActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserVerifyTwoFactorLogin
   ) extends UserService.VerifyTwoFactorLoginActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      verifyTwoFactorLogin(action.record)
+      verify_two_factor_login(action.record)
 
   private final case class ManagementCreateUserAccountActionCallImpl(
     core: ActionCall.Core,
@@ -1500,8 +1504,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
   ) extends ManagementService.CreateUserAccountActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
       for
-        _ <- exec_from(requireManagementPrivilege())
-        response <- createUserAndCredential(action.record, Some("formal"))
+        _ <- exec_from(require_management_privilege())
+        response <- create_user_and_credential(action.record, Some("formal"))
       yield
         response
 
@@ -1511,8 +1515,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
   ) extends ManagementService.UpdateUserStatusActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
       for
-        _ <- exec_from(requireManagementPrivilege())
-        response <- updateUserStatus(action.record, None)
+        _ <- exec_from(require_management_privilege())
+        response <- update_user_status(action.record, None)
       yield
         response
 
@@ -1522,8 +1526,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
   ) extends ManagementService.DeleteUserAccountActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
       for
-        _ <- exec_from(requireManagementPrivilege())
-        response <- deleteUserAccount(action.record)
+        _ <- exec_from(require_management_privilege())
+        response <- delete_user_account(action.record)
       yield
         response
 
@@ -1533,8 +1537,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
   ) extends ManagementService.ListUserAccountsActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
       for
-        _ <- exec_from(requireManagementPrivilege())
-        response <- listUserAccounts(action.record)
+        _ <- exec_from(require_management_privilege())
+        response <- list_user_accounts(action.record)
       yield
         response
 
@@ -1776,10 +1780,10 @@ object ComponentFactory:
         user.id,
         None,
         Some(refresh.id),
-        refresh.clientId,
-        refresh.deviceInfo,
-        refresh.ipAddress,
-        refresh.userAgent
+        refresh.clientId.map(_.value),
+        refresh.deviceInfo.map(_.value),
+        refresh.ipAddress.map(_.value),
+        refresh.userAgent.map(_.value)
       )
       _ = workingset.put(access.id.print)
     yield
@@ -1791,11 +1795,9 @@ object ComponentFactory:
     for
       cid <- ctx.entityStoreSpace.dataStoreCollection(CredentialQuery.collectionId)
       result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      credentials <- _normalize_data_store_records(result.records.toVector)
-        .filter(_.getString("userAccountId").contains(userid.print))
-        .traverse(CredentialEntity.createC)
+      credentials <- _normalize_data_store_records(result.records.toVector).traverse(CredentialEntity.createC)
     yield
-      credentials
+      credentials.filter(_.userAccountId == userid)
 
   private def _raw_credentials_by_user_and_password(
     userid: EntityId,
@@ -1804,14 +1806,9 @@ object ComponentFactory:
     for
       cid <- ctx.entityStoreSpace.dataStoreCollection(CredentialQuery.collectionId)
       result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      credentials <- _normalize_data_store_records(result.records.toVector)
-        .filter(r =>
-          r.getString("userAccountId").contains(userid.print) &&
-            r.getString("passwordHash").contains(hashedpassword)
-        )
-        .traverse(CredentialEntity.createC)
+      credentials <- _normalize_data_store_records(result.records.toVector).traverse(CredentialEntity.createC)
     yield
-      credentials
+      credentials.filter(x => x.userAccountId == userid && x.passwordHash.value == hashedpassword)
 
   private def _data_store_update_record(record: Record): Record =
     Record(record.fields.map { field =>
@@ -1904,7 +1901,7 @@ object ComponentFactory:
   )(using ctx: ExecutionContext): Consequence[Unit] =
     operationName match
       case "createUserAccount" | "updateUserStatus" | "deleteUserAccount" | "listUserAccounts" =>
-        requireManagementPrivilege
+        require_management_privilege
       case _ =>
         authorizeOwnerOrManagerUserAccountEntity(record, entityName)
 
@@ -1928,12 +1925,23 @@ object ComponentFactory:
       case _ => currentLoggedInUserId()
 
   private def _authorize_owner_or_manager(
-    userId: EntityId
+    userid: EntityId
   )(using ctx: ExecutionContext): Consequence[Unit] =
-    OperationAccessPolicy.authorizeSimpleEntityOwnerOrManager(
-      userId,
-      id => org.goldenport.cncf.entity.EntityStore.standard().load[UserAccountEntity](id).map(_.map(_.toRecord()))
-    )
+    _authenticated_user_id() match
+      case Consequence.Success(current) if current == userid =>
+        Consequence.unit
+      case _ if userid.parts.entropy == ctx.security.principal.id.value =>
+        Consequence.unit
+      case _ =>
+        OperationAccessPolicy.authorizeSimpleEntityOwnerOrManager(
+          userid,
+          id => org.goldenport.cncf.entity.EntityStore.standard().load[UserAccountEntity](id).map(_.map(_.toRecord()))
+        )
+
+  private def _authenticated_user_id()(using ctx: ExecutionContext): Consequence[EntityId] =
+    _current_logged_in_user_id_from_session_id()
+      .orElse(_current_logged_in_user_id_from_access_token())
+      .orElse(_current_logged_in_user_id_from_principal_attribute())
 
   private val _creatable_statuses: Set[UserAccountStatus] = Set(
     UserAccountStatus.Provisional,
@@ -1974,8 +1982,8 @@ object ComponentFactory:
           .Builder()
           .withStatus(status)
           .withSuspendedAt(Instant.now)
-          .withSuspendedBy(ctx.security.principal.id.value)
-          .withSuspensionReason(suspensionReason.map(Update.set).getOrElse(Update.noop))
+          .withSuspendedBy(UserAccountSuspendedBy(ctx.security.principal.id.value))
+          .withSuspensionReason(suspensionReason.map(UserAccountSuspensionReason.apply).map(Update.set).getOrElse(Update.noop))
           .withResourceAttributes(
             ResourceAttributesUpdate(
               activationStatus = Update.set(activationstatus)
@@ -2006,10 +2014,21 @@ object ComponentFactory:
       Consequence.stateConflict(s"Status ${p.value} is not allowed for account creation.")
 
   def requireAuthenticatable(p: UserAccountStatus): Consequence[Unit] =
-    if (_authenticatable_statuses.contains(p))
+    if (isAuthenticatable(p))
       Consequence.unit
     else
       Consequence.securityPermissionDenied(s"Status ${p.value} cannot authenticate.")
+
+  def isAuthenticatable(p: UserAccountStatus): Boolean =
+    _authenticatable_statuses.contains(p)
+
+  def requireAuthenticatable(user: UserAccountEntity): Consequence[Unit] =
+    requireAuthenticatable(user.status).flatMap { _ =>
+      if (user.lifecycleAttributes.aliveness.isOperational)
+        Consequence.unit
+      else
+        Consequence.securityPermissionDenied("User account is not active.")
+    }
 
   def requireTransition(current: UserAccountStatus, target: UserAccountStatus): Consequence[Unit] =
     if (current == target)
@@ -2064,10 +2083,14 @@ object ComponentFactory:
     else
       Consequence.stateConflict(s"User account loginName is already registered: $loginname")
 
-  def requireLoggedIn(id: EntityId)(using ExecutionContext): Consequence[Unit] =
-    currentLoggedInUserId(id).map(_ => ())
+  def requireLoggedIn(id: EntityId)(using ctx: ExecutionContext): Consequence[Unit] =
+    val subject = SecuritySubject.current
+    if (subject.isAuthenticated && id.parts.entropy == subject.subjectId)
+      Consequence.unit
+    else
+      currentLoggedInUserId(id).map(_ => ())
 
-  def requireManagementPrivilege(using ctx: ExecutionContext): Consequence[Unit] =
+  def require_management_privilege(using ctx: ExecutionContext): Consequence[Unit] =
     OperationAccessPolicy.authorizeManagerOnly()
 
   def currentLoggedInUserId()(using ctx: ExecutionContext): Consequence[EntityId] =
@@ -2158,11 +2181,9 @@ object ComponentFactory:
     for
       cid <- ctx.entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId)
       result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      sessions <- _normalize_data_store_records(result.records.toVector)
-        .filter(_.getString("tokenHash").contains(hashedToken))
-        .traverse(AccessSessionEntity.createC)
+      sessions <- _normalize_data_store_records(result.records.toVector).traverse(AccessSessionEntity.createC)
     yield
-      sessions
+      sessions.filter(_.tokenHash.value == hashedToken)
 
   private def _is_active_access_session(session: AccessSessionEntity): Boolean =
     session.revokedAt.isEmpty && !_is_expired(session.expiresAt)
@@ -2273,37 +2294,65 @@ object ComponentFactory:
     val name: String = "textus-user-account"
 
     def authenticate(request: AuthenticationRequest)(using ctx: ExecutionContext): Consequence[Option[AuthenticationResult]] =
-      _request_session_id(request) match
-        case Some(sessionId) =>
-          _optional_session_authenticate(sessionId)
-        case None =>
-          request.accessToken match
-            case Some(token) =>
-              authenticateAccessToken(token).map(Some(_))
-            case None =>
-              request.refreshToken match
-                case Some(token) => authenticateRefreshToken(token).map(Some(_))
-                case None => _debug_auto_login_authenticate(workingset)
+      _with_component_application_datastore(component) {
+        _request_session_id(request) match
+          case Some(sessionid) =>
+            _optional_session_authenticate(sessionid)
+          case None =>
+            request.accessToken match
+              case Some(token) =>
+                authenticateAccessToken(token).map(Some(_))
+              case None =>
+                request.refreshToken match
+                  case Some(token) => authenticateRefreshToken(token).map(Some(_))
+                  case None => _debug_auto_login_authenticate(workingset)
+      }
 
     override def login(request: AuthenticationRequest)(using ctx: ExecutionContext): Consequence[Option[AuthenticationResult]] =
-      _provider_login(component, request, workingset)
+      _with_component_application_datastore(component) {
+        _provider_login(component, request, workingset)
+      }
 
     override def logout(request: AuthenticationRequest)(using ctx: ExecutionContext): Consequence[Option[SessionContext]] =
-      _request_session_id(request) match
-        case Some(sessionId) =>
-          _optional_session_logout(sessionId)
-        case None =>
-          Consequence.success(None)
+      _with_component_application_datastore(component) {
+        _request_session_id(request) match
+          case Some(sessionid) =>
+            _optional_session_logout(sessionid)
+          case None =>
+            Consequence.success(None)
+      }
 
     override def currentSession(request: AuthenticationRequest)(using ctx: ExecutionContext): Consequence[Option[AuthenticationResult]] =
-      _request_session_id(request) match
-        case Some(sessionId) =>
-          _optional_session_authenticate(sessionId).flatMap {
-            case Some(result) => Consequence.success(Some(result))
-            case None => _debug_auto_login_authenticate(workingset)
-          }
-        case None =>
-          authenticate(request)
+      _with_component_application_datastore(component) {
+        _request_session_id(request) match
+          case Some(sessionid) =>
+            _optional_session_authenticate(sessionid).flatMap {
+              case Some(result) => Consequence.success(Some(result))
+              case None => _debug_auto_login_authenticate(workingset)
+            }
+          case None =>
+            authenticate(request)
+      }
+  }
+
+  private def _with_component_application_datastore[A](
+    component: Component
+  )(body: => Consequence[A])(using ctx: ExecutionContext): Consequence[A] = {
+    val space = ctx.dataStoreSpace
+    val binding = space.captureBinding()
+    try {
+      space.bindApplicationDataStore(
+        ComponentDataStore.Environment(
+          ctx.runtime.resolvedParameters,
+          component.subsystem.map(_.configuration)
+        ),
+        component.core.name,
+        "application"
+      )
+      body
+    } finally {
+      space.restoreBinding(binding)
+    }
   }
 
   private def _optional_session_authenticate(
@@ -2451,7 +2500,7 @@ object ComponentFactory:
       Consequence.success(identifier)
     else
       _raw_user_accounts_by_login_name(identifier).map {
-        _.headOption.map(_.email).getOrElse(identifier)
+        _.headOption.map(_.email.value).getOrElse(identifier)
       }
 
   private def _provider_login_result(
@@ -2489,6 +2538,7 @@ object ComponentFactory:
       typedSessionId <- SessionId.create(sessionId)
       session <- _restore_access_session_by_id(typedSessionId.value)
       user <- _load_user_account(session.userAccountId)
+      _ <- requireAuthenticatable(user)
     yield
       _authentication_result(user, session)
 
@@ -2528,16 +2578,16 @@ object ComponentFactory:
     session.refreshSessionId match
       case Some(refreshIdText) =>
         for
-          refreshId <- EntityId.parse(refreshIdText)
+          refreshId <- EntityId.parse(refreshIdText.value)
           refresh <- _load_refresh_session(refreshId)
           _ <- if (isActiveRefreshSession(refresh)) Consequence.unit else Consequence.securityAuthenticationRequired("invalid session")
           successor <- _issue_refresh_session_direct(
             refresh.userAccountId,
             None,
-            refresh.clientId,
-            refresh.deviceInfo,
-            refresh.ipAddress,
-            refresh.userAgent,
+            refresh.clientId.map(_.value),
+            refresh.deviceInfo.map(_.value),
+            refresh.ipAddress.map(_.value),
+            refresh.userAgent.map(_.value),
             predecessor = Some(refresh.id)
           )
           now = Instant.now
@@ -2727,7 +2777,7 @@ object ComponentFactory:
     accessSession.refreshSessionId match
       case Some(refreshIdText) =>
         for
-          refreshId <- EntityId.parse(refreshIdText)
+          refreshId <- EntityId.parse(refreshIdText.value)
           _ <- _revoke_refresh_session_direct(refreshId)
         yield
           ()
@@ -2770,11 +2820,9 @@ object ComponentFactory:
     for
       cid <- ctx.entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId)
       result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      _users <- _normalize_data_store_records(result.records.toVector)
-        .filter(_.getString("loginName").contains(loginName))
-        .traverse(UserAccountEntity.createC)
+      users <- _normalize_data_store_records(result.records.toVector).traverse(UserAccountEntity.createC)
     yield
-      _users
+      users.filter(_.loginName.exists(_.value == loginName))
 
   def authenticateAccessToken(
     accessToken: String
@@ -2782,6 +2830,7 @@ object ComponentFactory:
     for
       session <- _active_access_session_by_token(accessToken)
       user <- _load_user_account(session.userAccountId)
+      _ <- requireAuthenticatable(user)
     yield
       _authentication_result(user, session, accessToken)
 
@@ -2791,6 +2840,7 @@ object ComponentFactory:
     for
       session <- _active_refresh_session_by_token(refreshToken)
       user <- _load_user_account(session.userAccountId)
+      _ <- requireAuthenticatable(user)
     yield
       _authentication_result(user, session, refreshToken)
 
@@ -2831,11 +2881,9 @@ object ComponentFactory:
     for
       cid <- ctx.entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId)
       result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      sessions <- _normalize_data_store_records(result.records.toVector)
-        .filter(_.getString("tokenHash").contains(hashedToken))
-        .traverse(RefreshSessionEntity.createC)
+      sessions <- _normalize_data_store_records(result.records.toVector).traverse(RefreshSessionEntity.createC)
     yield
-      sessions
+      sessions.filter(_.tokenHash.value == hashedToken)
 
   private def _record_entity_id_matches(record: Record, id: EntityId): Boolean =
     record.getAsC[EntityId]("id").toOption.flatten.exists(_ == id) ||
@@ -2859,11 +2907,11 @@ object ComponentFactory:
         "userAccountId" -> user.id.print,
         "role" -> "user",
         "privilege" -> "user",
-        "email" -> user.email,
-        "loginName" -> user.loginName.orNull,
-        "handle" -> user.loginName.orNull,
-        "locale" -> user.locale.orNull,
-        "timeZone" -> user.timeZone.orNull,
+        "email" -> user.email.value,
+        "loginName" -> user.loginName.map(_.value).orNull,
+        "handle" -> user.loginName.map(_.value).orNull,
+        "locale" -> user.locale.map(_.toLanguageTag).orNull,
+        "timeZone" -> user.timeZone.map(_.getID).orNull,
         "shortid" -> user.id.parts.entropy,
         "accessToken" -> accessToken
       ).collect { case (k, v) if v != null && v.nonEmpty => k -> v },
@@ -2877,8 +2925,8 @@ object ComponentFactory:
           tokenKind = Some("access"),
           authenticatedAt = _parse_instant(session.issuedAt),
           expiresAt = _parse_instant(session.expiresAt),
-          refreshSessionId = session.refreshSessionId,
-          attributes = _session_attributes(session.clientId, session.deviceInfo, session.ipAddress, session.userAgent) ++ _session_display_attributes(user.locale, user.timeZone)
+          refreshSessionId = session.refreshSessionId.map(_.value),
+          attributes = _session_attributes(session.clientId.map(_.value), session.deviceInfo.map(_.value), session.ipAddress, session.userAgent.map(_.value)) ++ _session_display_attributes(user.locale, user.timeZone)
         )
       )
     )
@@ -2895,11 +2943,11 @@ object ComponentFactory:
         "userAccountId" -> user.id.print,
         "role" -> "user",
         "privilege" -> "user",
-        "email" -> user.email,
-        "loginName" -> user.loginName.orNull,
-        "handle" -> user.loginName.orNull,
-        "locale" -> user.locale.orNull,
-        "timeZone" -> user.timeZone.orNull,
+        "email" -> user.email.value,
+        "loginName" -> user.loginName.map(_.value).orNull,
+        "handle" -> user.loginName.map(_.value).orNull,
+        "locale" -> user.locale.map(_.toLanguageTag).orNull,
+        "timeZone" -> user.timeZone.map(_.getID).orNull,
         "shortid" -> user.id.parts.entropy,
         "refreshToken" -> refreshToken
       ).collect { case (k, v) if v != null && v.nonEmpty => k -> v },
@@ -2914,7 +2962,7 @@ object ComponentFactory:
           authenticatedAt = _parse_instant(session.issuedAt),
           expiresAt = _parse_instant(session.expiresAt),
           refreshSessionId = Some(sessionIdValue(session.id)),
-          attributes = _session_attributes(session.clientId, session.deviceInfo, session.ipAddress, session.userAgent) ++ _session_display_attributes(user.locale, user.timeZone)
+          attributes = _session_attributes(session.clientId.map(_.value), session.deviceInfo.map(_.value), session.ipAddress, session.userAgent.map(_.value)) ++ _session_display_attributes(user.locale, user.timeZone)
         )
       )
     )
@@ -2931,11 +2979,11 @@ object ComponentFactory:
         "userAccountId" -> user.id.print,
         "role" -> "user",
         "privilege" -> "user",
-        "email" -> user.email,
-        "loginName" -> user.loginName.orNull,
-        "handle" -> user.loginName.orNull,
-        "locale" -> user.locale.orNull,
-        "timeZone" -> user.timeZone.orNull,
+        "email" -> user.email.value,
+        "loginName" -> user.loginName.map(_.value).orNull,
+        "handle" -> user.loginName.map(_.value).orNull,
+        "locale" -> user.locale.map(_.toLanguageTag).orNull,
+        "timeZone" -> user.timeZone.map(_.getID).orNull,
         "shortid" -> user.id.parts.entropy
       ).collect { case (k, v) if v != null && v.nonEmpty => k -> v },
       capabilities = Set(Capability("user")),
@@ -2948,8 +2996,8 @@ object ComponentFactory:
           tokenKind = Some("access"),
           authenticatedAt = _parse_instant(session.issuedAt),
           expiresAt = _parse_instant(session.expiresAt),
-          refreshSessionId = session.refreshSessionId,
-          attributes = _session_attributes(session.clientId, session.deviceInfo, session.ipAddress, session.userAgent) ++ _session_display_attributes(user.locale, user.timeZone)
+          refreshSessionId = session.refreshSessionId.map(_.value),
+          attributes = _session_attributes(session.clientId.map(_.value), session.deviceInfo.map(_.value), session.ipAddress, session.userAgent.map(_.value)) ++ _session_display_attributes(user.locale, user.timeZone)
         )
       )
     )
@@ -2962,34 +3010,30 @@ object ComponentFactory:
   private def _public_principal_id(
     user: UserAccountEntity
   ): String =
-    PublicPrincipalId.option(
-      user.loginName
-        .map(_.trim)
-        .filter(_.nonEmpty)
-        .filter(_.length <= PublicPrincipalId.LENGTH_MAX)
-        .getOrElse(user.id.parts.entropy)
-    ).map(_.value).getOrElse("user")
+    PublicPrincipalId.option(user.id.parts.entropy)
+      .map(_.value)
+      .getOrElse("user")
 
   private def _session_attributes(
     clientId: Option[String],
     deviceInfo: Option[String],
-    ipAddress: Option[String],
+    ipAddress: Option[IpAddress],
     userAgent: Option[String]
   ): Map[String, String] =
     Vector(
       clientId.map("clientId" -> _),
       deviceInfo.map("deviceInfo" -> _),
-      ipAddress.map("ipAddress" -> _),
+      ipAddress.map(x => "ipAddress" -> x.value),
       userAgent.map("userAgent" -> _)
     ).flatten.toMap
 
   private def _session_display_attributes(
-    locale: Option[String],
-    timeZone: Option[String]
+    locale: Option[Locale],
+    timeZone: Option[TimeZone]
   ): Map[String, String] =
     Vector(
-      locale.map("locale" -> _),
-      timeZone.map("timeZone" -> _)
+      locale.map(x => "locale" -> x.toLanguageTag),
+      timeZone.map(x => "timeZone" -> x.getID)
     ).flatten.toMap
 
   private def _parse_instant(p: Instant): Option[Instant] =

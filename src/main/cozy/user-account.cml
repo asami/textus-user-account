@@ -699,7 +699,7 @@ Rotates the current refresh token and issues a new access token.
 
 ###### POLICY
 
-anonymous_only
+public
 
 ##### PRECONDITION
 
@@ -711,6 +711,9 @@ A new access token and refresh token pair is issued and the previous refresh tok
 
 ##### RULE
 
+- The operation is transport-public because the refresh token itself is the
+  credential. It must work whether ingress leaves the request anonymous or an
+  authentication provider resolves the refresh-token session before dispatch.
 - Refresh token material is request-only input and must not be persisted as plain text.
 - Rotation invalidates the previously used refresh token.
 
@@ -1357,6 +1360,88 @@ Filter and pagination fields for management listing.
 
 List/search result projection.
 
+# DATATYPE
+
+## UserAccountLoginName
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
+## UserAccountExternalSubjectId
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
+## UserAccountSuspendedBy
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
+## UserAccountSuspensionReason
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
+## UserAccountPasswordHash
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
+## UserAccountSessionReference
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
+## UserAccountTokenHash
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
+## UserAccountClientId
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
+## UserAccountDeviceInfo
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
+## UserAccountUserAgent
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity |
+|-------+--------+--------------|
+| value | string | 1            |
+
 # ENTITY
 
 ## SimpleEntity
@@ -1371,7 +1456,7 @@ Shared identity base for domain entities.
 |-------+----------+--------------|
 | id    | entityid | 1            |
 | name  | name     | 1            |
-| title | string   | 1            |
+| title | title    | 1            |
 
 ## UserAccount
 
@@ -1387,19 +1472,19 @@ Core user profile and operational account state.
 
 | name              | type      | multiplicity | constraints | confidentiality |
 |-------------------+-----------+--------------+-------------+-----------------|
-| email             | string    | 1            |             | personal        |
-| loginName         | string    | ?            |             | personal        |
-| externalSubjectId | string    | ?            |             | personal        |
+| email             | email                 | 1            |             | personal        |
+| loginName         | UserAccountLoginName | ?            |             | personal        |
+| externalSubjectId | UserAccountExternalSubjectId | ?            |             | personal        |
 | emailVerifiedAt   | instant | ?            |             |                 |
-| phoneNumber       | string    | ?            | phone       | personal        |
-| locale            | string    | ?            |             |                 |
-| timeZone          | string    | ?            |             |                 |
+| phoneNumber       | phone                  | ?            | phone       | personal        |
+| locale            | locale                 | ?            |             |                 |
+| timeZone          | timezone               | ?            |             |                 |
 | phoneVerifiedAt   | instant | ?            |             |                 |
 | lastLoginAt       | instant | ?            |             |                 |
 | passwordChangedAt | instant | ?            |             |                 |
 | suspendedAt       | instant | ?            |             |                 |
-| suspendedBy       | string    | ?            |             |                 |
-| suspensionReason  | string    | ?            |             | internal        |
+| suspendedBy       | UserAccountSuspendedBy | ?            |             |                 |
+| suspensionReason  | UserAccountSuspensionReason | ?            |             | internal        |
 
 ### StateMachine
 
@@ -1493,7 +1578,7 @@ Credential aggregate storing hashed secret and owner link.
 | name           | type     | multiplicity | confidentiality |
 |----------------+----------+--------------+-----------------|
 | userAccountId  | entityid | 1            |                 |
-| passwordHash   | string   | 1            | secret          |
+| passwordHash   | UserAccountPasswordHash | 1            | secret          |
 
 ## AccessSession
 
@@ -1510,16 +1595,16 @@ Issued access-session token state owned by a user account.
 | name             | type      | multiplicity | confidentiality |
 |------------------+-----------+--------------+-----------------|
 | userAccountId    | entityid  | 1            |                 |
-| refreshSessionId | string    | ?            | secret          |
-| tokenHash        | string    | 1            | secret          |
+| refreshSessionId | UserAccountSessionReference | ?            | secret          |
+| tokenHash        | UserAccountTokenHash | 1            | secret          |
 | issuedAt         | instant | 1            |                 |
 | expiresAt        | instant | 1            |                 |
 | revokedAt        | instant | ?            |                 |
 | lastAccessedAt   | instant | ?            |                 |
-| clientId         | string    | ?            | internal        |
-| deviceInfo       | string    | ?            | internal        |
-| ipAddress        | string    | ?            | personal        |
-| userAgent        | string    | ?            | internal        |
+| clientId         | UserAccountClientId | ?            | internal        |
+| deviceInfo       | UserAccountDeviceInfo | ?            | internal        |
+| ipAddress        | ip-address           | ?            | personal        |
+| userAgent        | UserAccountUserAgent | ?            | internal        |
 
 ## RefreshSession
 
@@ -1536,16 +1621,16 @@ Refresh-session token state owned by a user account.
 | name               | type      | multiplicity | confidentiality |
 |--------------------+-----------+--------------+-----------------|
 | userAccountId      | entityid  | 1            |                 |
-| successorSessionId | string    | ?            | secret          |
-| tokenHash          | string    | 1            | secret          |
+| successorSessionId | UserAccountSessionReference | ?            | secret          |
+| tokenHash          | UserAccountTokenHash | 1            | secret          |
 | issuedAt           | instant | 1            |                 |
 | expiresAt          | instant | 1            |                 |
 | revokedAt          | instant | ?            |                 |
 | rotatedAt          | instant | ?            |                 |
-| clientId           | string    | ?            | internal        |
-| deviceInfo         | string    | ?            | internal        |
-| ipAddress          | string    | ?            | personal        |
-| userAgent          | string    | ?            | internal        |
+| clientId           | UserAccountClientId | ?            | internal        |
+| deviceInfo         | UserAccountDeviceInfo | ?            | internal        |
+| ipAddress          | ip-address           | ?            | personal        |
+| userAgent          | UserAccountUserAgent | ?            | internal        |
 
 # COMMAND
 
@@ -1573,12 +1658,12 @@ Command to create a regular account in the standard user registration flow.
 | name      | type   | multiplicity | confidentiality |
 |-----------+--------+--------------+-----------------|
 | name      | name   | 1            | personal        |
-| title     | string | 1            | personal        |
+| title     | title  | 1            | personal        |
 | loginName | string | 1            | personal        |
-| identifier | string | ?            | personal        |
+| email      | email  | 1            | personal        |
 | password   | string | 1            | secret          |
-| locale     | string | ?            |                 |
-| timeZone   | string | ?            |                 |
+| locale     | locale   | ?            |                 |
+| timeZone   | timezone | ?            |                 |
 
 ## UserPromoteToFormalRegistration
 
@@ -1679,7 +1764,7 @@ Command to request a password reset token without revealing account existence.
 
 | name  | type   | multiplicity | confidentiality |
 |-------+--------+--------------+-----------------|
-| email | string | 1            | personal        |
+| email | email  | 1            | personal        |
 
 ## UserConfirmPasswordReset
 
@@ -1730,7 +1815,7 @@ Command to confirm the current account SMS contact.
 | name          | type     | multiplicity | confidentiality |
 |---------------+----------+--------------+-----------------|
 | userAccountId | entityid | ?            |                 |
-| phoneNumber   | string   | 1            | personal        |
+| phoneNumber   | phone    | 1            | personal        |
 | proofToken    | string   | 1            | secret          |
 
 ## AdminCreateUserAccount
@@ -1744,8 +1829,8 @@ Administrative command to provision an account directly.
 | name      | type   | multiplicity | confidentiality |
 |-----------+--------+--------------+-----------------|
 | name      | name   | 1            | personal        |
-| title     | string | 1            | personal        |
-| email     | string | 1            | personal        |
+| title     | title  | 1            | personal        |
+| email     | email  | 1            | personal        |
 | status    | string | 1            |                 |
 | password  | string | 1            | secret          |
 
@@ -1812,7 +1897,7 @@ Administrative query to list accounts with optional filters.
 | name    | type   | multiplicity | confidentiality |
 |---------+--------+--------------+-----------------|
 | status  | string | ?            |                 |
-| email   | string | ?            | personal        |
+| email   | email  | ?            | personal        |
 | offset  | int    | ?            |                 |
 | limit   | int    | ?            |                 |
 

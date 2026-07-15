@@ -13,6 +13,7 @@
     <p class="text-secondary">A verification code was issued for this sign-in attempt.</p>
     <div id="challenge-error" class="alert alert-danger d-none" role="alert"></div>
     <form id="challenge-form">
+      <textus:hidden-context keys="pageContext.session.cookieName"></textus:hidden-context>
       <div class="mb-3" data-textus-field="challengeId">
         <label class="form-label" for="challengeId">Challenge ID</label>
         <input class="form-control" id="challengeId" name="challengeId" required>
@@ -36,6 +37,9 @@
         return (value || 'textus-user-account').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'textus-user-account';
       }
       function sessionCookieName(targetPath) {
+        const runtimeInput = document.querySelector('[name="pageContext.session.cookieName"]');
+        const runtimeName = runtimeInput ? runtimeInput.value : '';
+        if (runtimeName) return runtimeName;
         const match = (targetPath || '').match(/^\/web\/([^/?#]+)/);
         return 'textus-session-' + normalizedSegment(match ? match[1] : 'textus-user-account');
       }

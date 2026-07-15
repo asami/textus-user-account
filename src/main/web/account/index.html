@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Textus Account</title>
+  <link href="/web/assets/bootstrap.min.css" rel="stylesheet">
+  <link href="/web/assets/textus-widgets.css" rel="stylesheet">
+</head>
+<body class="bg-light" data-textus-page="account">
+  <header class="navbar bg-white border-bottom">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="/web/textus-user-account/account">Textus User Account</a>
+      <form action="/web/textus-user-account/logout" method="post">
+        <button class="btn btn-sm btn-outline-secondary" type="submit" data-i18n="logout">Log out</button>
+      </form>
+    </div>
+  </header>
+  <main class="container py-4">
+    <div class="row justify-content-center">
+      <div class="col-12 col-lg-8">
+        <div class="card shadow-sm">
+          <div class="card-body p-4">
+            <p class="text-uppercase text-muted small mb-2">Textus User Account</p>
+            <h1 class="h3 mb-3" data-i18n="account">Account</h1>
+            <textus:operation-result
+              component="user-account"
+              service="user"
+              operation="get-my-account"
+              label="Current account"
+              debug-kind="page-render"
+              debug-label="Current account"></textus:operation-result>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

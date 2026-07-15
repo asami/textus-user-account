@@ -6,11 +6,11 @@ import org.goldenport.configuration.{Configuration, ConfigurationTrace, Configur
 import org.goldenport.cncf.action.{Action, ActionCall, FunctionalActionCall, ProcedureActionCall}
 import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentOrigin}
 import org.goldenport.cncf.component.builtin.messagedeliverystub.MessageDeliveryStubComponent
-import org.goldenport.cncf.context.{DataStoreContext, EntityStoreContext, ExecutionContext, Principal, PrincipalId, RuntimeContext, SecurityContext}
+import org.goldenport.cncf.context.{DataStoreContext, EntityStoreContext, ExecutionContext, Principal, PrincipalId, RuntimeContext, SecurityContext, SessionContext}
 import org.goldenport.cncf.security.AuthenticationRequest
 import org.goldenport.cncf.datastore.{DataStore, DataStoreSpace}
 import org.goldenport.cncf.datastore.sql.SqlDataStore
-import org.goldenport.datatype.{Identifier, Name, ObjectId}
+import org.goldenport.datatype.{EmailAddress, Identifier, Name, ObjectId, PhoneNumber}
 import org.goldenport.protocol.{Property, Request}
 import org.goldenport.protocol.operation.OperationResponse
 import org.goldenport.protocol.operation.OperationResponse.RecordResponse
@@ -26,6 +26,7 @@ import org.simplemodeling.textus.useraccount.entity.create.{UserAccount => UserA
 import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, RefreshSession => RefreshSessionQuery, UserAccount => UserAccountQuery, UserProfile => UserProfileQuery}
 import org.simplemodeling.textus.useraccount.entity.update.{UserAccount => UserAccountUpdateEntity}
 import org.simplemodeling.textus.useraccount.entity.create.UserAccount.given
+import org.simplemodeling.textus.useraccount.datatype.{UserAccountLoginName, UserAccountPasswordHash, UserAccountSessionReference, UserAccountTokenHash}
 import org.goldenport.cncf.entity.EntityStore
 import java.net.URI
 import java.security.MessageDigest
@@ -33,7 +34,8 @@ import java.security.MessageDigest
 /*
  * @since   Apr.  7, 2026
  *  version Apr. 25, 2026
- * @version Jun. 18, 2026
+ *  version Jun. 18, 2026
+ * @version Jul. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
@@ -63,14 +65,14 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
         eid,
         Record.dataAuto(
           "emailVerifiedAt" -> "2026-04-07T00:00:00Z",
-          "phoneNumber" -> "09012345678"
+          "phoneNumber" -> "+819012345678"
         )
       ).toOption.isDefined shouldBe true
 
       val stored = datastore.load(cid, eid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
       withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
         stored.flatMap(_.getString("emailVerifiedAt")) shouldBe Some("2026-04-07T00:00:00Z")
-        stored.flatMap(_.getString("phoneNumber")) shouldBe Some("09012345678")
+        stored.flatMap(_.getString("phoneNumber")) shouldBe Some("+819012345678")
       }
     }
 
@@ -186,7 +188,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       EntityId.parse(refreshsessionid).toOption should not be empty
     }
 
-    "execute login under an authenticated caller context without inheriting the caller principal into provider sessions" in {
+    "reject anonymous-only login under an authenticated caller context" in {
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext
@@ -214,16 +216,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
         )
       )
 
-      result.toOption.isDefined shouldBe true
-      val response = result.toOption.get.asInstanceOf[RecordResponse].record
-      response.getString("accessSessionId") should not be empty
-      response.getString("refreshSessionId") should not be empty
-      val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-      val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-      val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      accessrecords.count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
-      refreshrecords.count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+      result.toOption.isDefined shouldBe false
     }
 
     "execute login after side-effect update wiring" in {
@@ -236,7 +229,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
         userid,
         ownerprincipalid,
         "integration@example.com",
-        phoneNumber = Some("09012345678")
+        phoneNumber = Some("+819012345678")
       ).toOption.isDefined shouldBe true
       _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
 
@@ -288,7 +281,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           )
         )
       )
-      registered.toOption.isDefined shouldBe true
+      withClue(s"registered=$registered") {
+        registered.toOption.isDefined shouldBe true
+      }
 
       val lookedup = _execute_request(
         component,
@@ -332,7 +327,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           )
         )
       )
-      registered.toOption.isDefined shouldBe true
+      withClue(s"registered=$registered") {
+        registered.toOption.isDefined shouldBe true
+      }
 
       val login = _execute_request(
         component,
@@ -379,7 +376,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           )
         )
       )
-      registered.toOption.isDefined shouldBe true
+      withClue(s"registered=$registered") {
+        registered.toOption.isDefined shouldBe true
+      }
 
       val login = _execute_request(
         component,
@@ -546,6 +545,45 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       activeaccesscount shouldBe 1
     }
 
+    "logout should resolve the current access session from the standard session context" in {
+      val fixture = _fixture()
+      val component = _component()
+      given ExecutionContext = fixture.executionContext
+      val publicprincipalid = "logout_session_context"
+      val userid = _user_account_id(publicprincipalid)
+      val accesstoken = "access-token-session-context"
+      val refreshtoken = "refresh-token-session-context"
+      _seed_user_account(userid, publicprincipalid, "logout-session-context@example.com").toOption.isDefined shouldBe true
+      val refreshid = _seed_refresh_session(userid, publicprincipalid, refreshtoken).toOption.get
+      val accessid = _seed_access_session(userid, publicprincipalid, accesstoken, Some(refreshid)).toOption.get
+
+      val authenticatedctx = fixture.contextFor(
+        _security_context(
+          publicprincipalid,
+          withAccessToken = false,
+          session = Some(SessionContext(
+            sessionId = Some(accessid.print),
+            tokenId = Some(accessid.print),
+            tokenKind = Some("access")
+          ))
+        )
+      )
+      val result = _execute_request(
+        component,
+        authenticatedctx,
+        Request.ofService(
+          "User",
+          "logout",
+          properties = List(Property("userAccountId", userid.print, None))
+        )
+      )
+      result.toOption.isDefined shouldBe true
+
+      val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
+      val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+      accessrecords.find(_.getString("id").contains(accessid.print)).flatMap(_.getString("revokedAt")) should not be empty
+    }
+
     "logoutAll should revoke all session pairs for the account" in {
       val fixture = _fixture()
       val component = _component()
@@ -615,7 +653,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           properties = List(Property("refreshToken", refreshtoken, None))
         )
       )
-      result.toOption.isDefined shouldBe true
+      withClue(result.fold(_.toString, _ => "success")) {
+        result.toOption.isDefined shouldBe true
+      }
       val response = result.toOption.get.asInstanceOf[RecordResponse].record
       response.getString("accessToken") should not be empty
       response.getString("refreshToken") should not be empty
@@ -655,7 +695,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           properties = List(Property("refreshToken", refreshtoken, None))
         )
       )
-      first.toOption.isDefined shouldBe true
+      withClue(first.fold(_.toString, _ => "success")) {
+        first.toOption.isDefined shouldBe true
+      }
 
       val second = _execute_request(
         component,
@@ -894,7 +936,12 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       val component = _component()
       given ExecutionContext = fixture.executionContext
       val userid = _user_account_id("provider_current_session")
-      _seed_user_account(userid, "provider_owner", "provider-current@example.com").toOption.isDefined shouldBe true
+      _seed_user_account(
+        userid,
+        "provider_owner",
+        "provider-current@example.com",
+        loginName = Some("provider-current-login")
+      ).toOption.isDefined shouldBe true
       _seed_credential(userid, "provider_owner", "secret").toOption.isDefined shouldBe true
 
       val provider = component.authenticationProviders.head
@@ -911,6 +958,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       current.toOption.flatten.get.principalId.value shouldBe userid.parts.entropy
       current.toOption.flatten.get.principalId.value.length should be <= 64
       current.toOption.flatten.get.attributes.get("userAccountId") shouldBe Some(userid.print)
+      current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("provider-current-login")
       current.toOption.flatten.get.session.flatMap(_.sessionId) shouldBe Some(sessionid)
     }
 
@@ -1241,7 +1289,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
         userid,
         ownerprincipalid,
         "integration@example.com",
-        phoneNumber = Some("09012345678")
+        phoneNumber = Some("+819012345678")
       ).toOption.isDefined shouldBe true
       _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
 
@@ -1266,7 +1314,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           "User",
           "verifyMyPhone",
           properties = List(
-            Property("phoneNumber", "09012345678", None),
+            Property("phoneNumber", "+819012345678", None),
             Property("proofToken", "phone-proof", None)
           )
         )
@@ -1279,7 +1327,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
         stored.flatMap(_.getAny("emailVerifiedAt")) should not be empty
         stored.flatMap(_.getAny("phoneVerifiedAt")) should not be empty
-        stored.flatMap(_.getString("phoneNumber")) shouldBe Some("09012345678")
+        stored.flatMap(_.getString("phoneNumber")) shouldBe Some("+819012345678")
         stored.flatMap(_.getAny("lastLoginAt")) shouldBe empty
       }
     }
@@ -1333,7 +1381,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           "User",
           "verifyMyPhone",
           properties = List(
-            Property("phoneNumber", "09012345678", None),
+            Property("phoneNumber", "+819012345678", None),
             Property("proofToken", "phone-proof", None)
           )
         )
@@ -1352,7 +1400,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
         userid,
         ownerprincipalid,
         "phone-mismatch@example.com",
-        phoneNumber = Some("09000000000")
+        phoneNumber = Some("+819000000000")
       ).toOption.isDefined shouldBe true
 
       val authenticatedctx = _with_security(fixture, userid.print)
@@ -1365,7 +1413,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           "User",
           "verifyMyPhone",
           properties = List(
-            Property("phoneNumber", "09012345678", None),
+            Property("phoneNumber", "+819012345678", None),
             Property("proofToken", "phone-proof", None)
           )
         )
@@ -1384,7 +1432,11 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       )
       given ExecutionContext = managerctx
       val userid = _user_account_id("suspend_restore")
+      val accesstoken = "suspend-restore-access-token"
+      val refreshtoken = "suspend-restore-refresh-token"
       _seed_user_account(userid, "integration_owner", "suspend-restore@example.com").toOption.isDefined shouldBe true
+      val refreshid = _seed_refresh_session(userid, "integration_owner", refreshtoken).toOption.get
+      _seed_access_session(userid, "integration_owner", accesstoken, Some(refreshid)).toOption.isDefined shouldBe true
 
       _execute_request(
         component,
@@ -1406,11 +1458,13 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       val suspended = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
       val suspendedsummary = suspended.map(_.fields.map(f => f.key -> Option(f.value).map(_.toString).orNull).toVector)
       withClue(s"suspended=${suspendedsummary}") {
-        suspended.flatMap(_.getAny("status")).map(_.toString.contains("suspended")) shouldBe Some(true)
+        suspended.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.Suspended)
         suspended.flatMap(_.getAny("suspendedAt")) should not be empty
         suspended.flatMap(_.getString("suspendedBy")) shouldBe Some(SecurityContext.Privilege.ApplicationContentManager.principalId.value)
         suspended.flatMap(_.getString("suspensionReason")) shouldBe Some("policy_violation")
       }
+      ComponentFactory.authenticateAccessToken(accesstoken)(using managerctx).toOption shouldBe empty
+      ComponentFactory.authenticateRefreshToken(refreshtoken)(using managerctx).toOption shouldBe empty
 
       _execute_request(
         component,
@@ -1435,7 +1489,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
         )
       )
       withClue(s"restored=${restoredsummary}") {
-        restored.flatMap(_.getAny("status")).map(_.toString.contains("registered")) shouldBe Some(true)
+        restored.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.Registered)
         restored.flatMap(_.getAny("suspendedAt")).forall(java.util.Objects.isNull) shouldBe true
         restored.flatMap(_.getAny("suspendedBy")).forall(java.util.Objects.isNull) shouldBe true
         restored.flatMap(_.getAny("suspensionReason")).forall(java.util.Objects.isNull) shouldBe true
@@ -1469,7 +1523,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           )
         )
       )
-      registered.toOption.isDefined shouldBe true
+      withClue(s"registered=$registered") {
+        registered.toOption.isDefined shouldBe true
+      }
 
       val acceptedknown = _execute_request(
         component,
@@ -1563,7 +1619,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
           )
         )
       )
-      registered.toOption.isDefined shouldBe true
+      withClue(s"registered=$registered") {
+        registered.toOption.isDefined shouldBe true
+      }
 
       val loginbeforeenroll = _execute_request(
         component,
@@ -1720,7 +1778,8 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
     principalId: String,
     withAccessToken: Boolean = true,
     extraAttributes: Map[String, String] = Map.empty,
-    privilege: SecurityContext.Privilege = SecurityContext.Privilege.User
+    privilege: SecurityContext.Privilege = SecurityContext.Privilege.User,
+    session: Option[SessionContext] = None
   ): SecurityContext = {
     SecurityContext(
       principal = new Principal {
@@ -1731,7 +1790,8 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
             extraAttributes
       },
       capabilities = privilege.capabilities,
-      level = privilege.level
+      level = privilege.level,
+      session = session
     )
   }
 
@@ -1765,13 +1825,13 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       auditAttributes = AuditAttributes(),
       mediaAttributes = MediaAttributes(None, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
       contextualAttribute = ContextualAttributes(),
-      email = email,
-      loginName = loginName,
+      email = EmailAddress.parse(email).TAKE,
+      loginName = loginName.map(UserAccountLoginName(_)),
       externalSubjectId = None,
       emailVerifiedAt = emailVerifiedAt,
-      phoneNumber = phoneNumber,
-      locale = locale,
-      timeZone = timeZone,
+      phoneNumber = phoneNumber.map(PhoneNumber.parse(_).TAKE),
+      locale = locale.map(java.util.Locale.forLanguageTag),
+      timeZone = timeZone.map(java.util.TimeZone.getTimeZone),
       phoneVerifiedAt = phoneVerifiedAt,
       lastLoginAt = None,
       passwordChangedAt = None,
@@ -1808,7 +1868,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       mediaAttributes = MediaAttributes(None, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
       contextualAttribute = ContextualAttributes(),
       userAccountId = userid,
-      passwordHash = _password_hash(password)
+      passwordHash = UserAccountPasswordHash(_password_hash(password))
     )
     EntityStore.standard().create(entity).map(_ => ())
   }
@@ -1839,8 +1899,8 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       mediaAttributes = MediaAttributes(None, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
       contextualAttribute = ContextualAttributes(),
       userAccountId = userid,
-      refreshSessionId = refreshSessionId.map(_.print),
-      tokenHash = _password_hash(token),
+      refreshSessionId = refreshSessionId.map(x => UserAccountSessionReference(x.print)),
+      tokenHash = UserAccountTokenHash(_password_hash(token)),
       issuedAt = java.time.Instant.parse("2026-04-09T00:00:00Z"),
       expiresAt = java.time.Instant.parse("2099-01-01T00:00:00Z"),
       revokedAt = None,
@@ -1927,7 +1987,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       contextualAttribute = ContextualAttributes(),
       userAccountId = userid,
       successorSessionId = None,
-      tokenHash = _password_hash(token),
+      tokenHash = UserAccountTokenHash(_password_hash(token)),
       issuedAt = java.time.Instant.parse("2026-04-09T00:00:00Z"),
       expiresAt = java.time.Instant.parse("2099-01-01T00:00:00Z"),
       revokedAt = None,

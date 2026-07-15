@@ -1,7 +1,11 @@
 defaultView: summary
+assets:
+  js:
+    - /web/textus-user-account/signin/assets/account-i18n.js
 expose:
   user-account.user.register: public
   user-account.user.login: public
+  user-account.user.get-my-account: protected
   user-account.user.request-password-reset: public
   user-account.user.confirm-password-reset: public
   user-account.user.verify-two-factor-login: public
@@ -19,6 +23,8 @@ form:
   user-account.user.verify-two-factor-login:
     enabled: true
   user-account.user.enroll-two-factor:
+    enabled: true
+  user-account.user.get-my-account:
     enabled: true
 
 apps:
@@ -62,6 +68,11 @@ apps:
     path: /web/textus-user-account/two-factor/challenge
     root: /web/two-factor-challenge
     route: /web/textus-user-account/two-factor/challenge
+  - name: account
+    kind: static-form
+    path: /web/textus-user-account/account
+    root: /web/account
+    route: /web/textus-user-account/account
 
 pages:
   signin:
@@ -79,6 +90,8 @@ pages:
   two-factor:
     mode: screen
   two-factor-challenge:
+    mode: screen
+  account:
     mode: screen
 
 routes:
@@ -121,4 +134,9 @@ routes:
     target:
       component: textus-user-account
       app: two-factor-challenge
+    kind: alias
+  - path: /web/textus-user-account/account
+    target:
+      component: textus-user-account
+      app: account
     kind: alias
