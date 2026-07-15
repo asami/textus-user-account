@@ -45,7 +45,7 @@ import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => Acc
  *  version Apr. 25, 2026
  *  version May.  9, 2026
  *  version Jun. 18, 2026
- * @version Jul. 15, 2026
+ * @version Jul. 16, 2026
  * @author  ASAMI, Tomoharu
  */
 class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePlanProvider:
@@ -1944,32 +1944,33 @@ object ComponentFactory:
       .orElse(_current_logged_in_user_id_from_principal_attribute())
 
   private val _creatable_statuses: Set[UserAccountStatus] = Set(
-    UserAccountStatus.Provisional,
-    UserAccountStatus.Registered,
-    UserAccountStatus.Formal,
-    UserAccountStatus.Suspended
+    UserAccountStatus.provisional,
+    UserAccountStatus.registered,
+    UserAccountStatus.formal,
+    UserAccountStatus.suspended
   )
 
   private val _authenticatable_statuses: Set[UserAccountStatus] = Set(
-    UserAccountStatus.Registered,
-    UserAccountStatus.Formal
+    UserAccountStatus.registered,
+    UserAccountStatus.formal
   )
 
-  private val _transitions = Map[UserAccountStatus, Set[UserAccountStatus]](
-    UserAccountStatus.Provisional -> Set(UserAccountStatus.Formal, UserAccountStatus.Suspended),
-    UserAccountStatus.Registered -> Set(UserAccountStatus.Suspended),
-    UserAccountStatus.Formal -> Set(UserAccountStatus.Suspended),
-    UserAccountStatus.Suspended -> Set(UserAccountStatus.Registered)
-  )
+  private lazy val _transitions: Set[(String, String)] =
+    new UserAccountComponent().stateMachineTransitionRules.flatMap { rule =>
+      for {
+        from <- rule.fromState
+        to <- rule.toState
+      } yield from.toLowerCase -> to.toLowerCase
+    }.toSet
 
   def activationStatusForUserAccountStatus(
     status: UserAccountStatus
   ): ActivationStatus =
     status match
-      case UserAccountStatus.Provisional => ActivationStatus.Inactive
-      case UserAccountStatus.Registered => ActivationStatus.Active
-      case UserAccountStatus.Formal => ActivationStatus.Active
-      case UserAccountStatus.Suspended => ActivationStatus.Deactivated
+      case UserAccountStatus.provisional => ActivationStatus.Inactive
+      case UserAccountStatus.registered => ActivationStatus.Active
+      case UserAccountStatus.formal => ActivationStatus.Active
+      case UserAccountStatus.suspended => ActivationStatus.Deactivated
 
   def statusUpdateFields(
     status: UserAccountStatus,
@@ -1977,7 +1978,7 @@ object ComponentFactory:
   )(using ctx: ExecutionContext): UserAccountUpdate =
     val activationstatus = activationStatusForUserAccountStatus(status)
     status match
-      case UserAccountStatus.Suspended =>
+      case UserAccountStatus.suspended =>
         UserAccountUpdate
           .Builder()
           .withStatus(status)
@@ -2005,7 +2006,9 @@ object ComponentFactory:
           .build()
 
   def parseStatus(p: String): Consequence[UserAccountStatus] =
-    UserAccountStatus.parse(p)
+    UserAccountStatus.from(p).map(Consequence.success).getOrElse(
+      Consequence.valueInvalid(s"Invalid user-account status: $p")
+    )
 
   def requireCreatableStatus(p: UserAccountStatus): Consequence[Unit] =
     if (_creatable_statuses.contains(p))
@@ -2033,7 +2036,7 @@ object ComponentFactory:
   def requireTransition(current: UserAccountStatus, target: UserAccountStatus): Consequence[Unit] =
     if (current == target)
       Consequence.unit
-    else if (_transitions.getOrElse(current, Set.empty).contains(target))
+    else if (_transitions.contains(current.value.toLowerCase -> target.value.toLowerCase))
       Consequence.unit
     else
       Consequence.stateConflict(s"Status transition ${current.value} -> ${target.value} is not allowed.")

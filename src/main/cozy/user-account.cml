@@ -1442,6 +1442,28 @@ List/search result projection.
 |-------+--------+--------------|
 | value | string | 1            |
 
+# POWERTYPE
+
+## UserAccountStatus
+
+package = org.simplemodeling.textus.useraccount
+
+### provisional
+
+value = 0
+
+### registered
+
+value = 1
+
+### formal
+
+value = 2
+
+### suspended
+
+value = 3
+
 # ENTITY
 
 ## SimpleEntity
@@ -1485,6 +1507,7 @@ Core user profile and operational account state.
 | suspendedAt       | instant | ?            |             |                 |
 | suspendedBy       | UserAccountSuspendedBy | ?            |             |                 |
 | suspensionReason  | UserAccountSuspensionReason | ?            |             | internal        |
+| status            | UserAccountStatus | 1            |             |                 |
 
 ### StateMachine
 
@@ -1493,6 +1516,8 @@ Core user profile and operational account state.
 ##### State
 
 ###### provisional
+
+value = 0
 
 ####### Transition
 
@@ -1506,6 +1531,8 @@ Core user profile and operational account state.
 
 ###### registered
 
+value = 1
+
 ####### Transition
 
 - to :: suspended
@@ -1513,12 +1540,16 @@ Core user profile and operational account state.
 
 ###### formal
 
+value = 2
+
 ####### Transition
 
 - to :: suspended
 - on :: suspend
 
 ###### suspended
+
+value = 3
 
 ####### Transition
 
@@ -1861,7 +1892,7 @@ Administrative command to provision an account directly.
 | name      | name   | 1            | personal        |
 | title     | title  | 1            | personal        |
 | email     | email  | 1            | personal        |
-| status    | string | 1            |                 |
+| status    | UserAccountStatus | 1            |                 |
 | password  | string | 1            | secret          |
 
 ## AdminUpdateUserStatus
@@ -1877,7 +1908,7 @@ Administrative command to mutate account status.
 | name          | type     | multiplicity |
 |---------------+----------+--------------|
 | userAccountId | entityid | 1            |
-| status        | string   | 1            |
+| status        | UserAccountStatus | 1            |
 | suspensionReason | string | ?           |
 
 ## AdminDeleteUserAccount
@@ -1934,7 +1965,7 @@ Administrative query to list accounts with optional filters.
 
 | name    | type   | multiplicity | confidentiality |
 |---------+--------+--------------+-----------------|
-| status  | string | ?            |                 |
+| status  | UserAccountStatus | ?            |                 |
 | email   | email  | ?            | personal        |
 | offset  | int    | ?            |                 |
 | limit   | int    | ?            |                 |

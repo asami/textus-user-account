@@ -35,7 +35,7 @@ import java.security.MessageDigest
  * @since   Apr.  7, 2026
  *  version Apr. 25, 2026
  *  version Jun. 18, 2026
- * @version Jul. 15, 2026
+ * @version Jul. 16, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
@@ -410,7 +410,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
         "lookup_suspended_owner",
         "lookup-suspended@example.com",
         loginName = Some("suspended-user"),
-        status = UserAccountStatus.Suspended
+        status = UserAccountStatus.suspended
       ).toOption.isDefined shouldBe true
 
       val lookedup = _execute_request(
@@ -1458,7 +1458,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       val suspended = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
       val suspendedsummary = suspended.map(_.fields.map(f => f.key -> Option(f.value).map(_.toString).orNull).toVector)
       withClue(s"suspended=${suspendedsummary}") {
-        suspended.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.Suspended)
+        suspended.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.suspended)
         suspended.flatMap(_.getAny("suspendedAt")) should not be empty
         suspended.flatMap(_.getString("suspendedBy")) shouldBe Some(SecurityContext.Privilege.ApplicationContentManager.principalId.value)
         suspended.flatMap(_.getString("suspensionReason")) shouldBe Some("policy_violation")
@@ -1489,7 +1489,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
         )
       )
       withClue(s"restored=${restoredsummary}") {
-        restored.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.Registered)
+        restored.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.registered)
         restored.flatMap(_.getAny("suspendedAt")).forall(java.util.Objects.isNull) shouldBe true
         restored.flatMap(_.getAny("suspendedBy")).forall(java.util.Objects.isNull) shouldBe true
         restored.flatMap(_.getAny("suspensionReason")).forall(java.util.Objects.isNull) shouldBe true
@@ -1800,7 +1800,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
     ownerprincipalid: String,
     email: String,
     loginName: Option[String] = None,
-    status: UserAccountStatus = UserAccountStatus.Registered,
+    status: UserAccountStatus = UserAccountStatus.registered,
     emailVerifiedAt: Option[java.time.Instant] = None,
     phoneNumber: Option[String] = None,
     phoneVerifiedAt: Option[java.time.Instant] = None,

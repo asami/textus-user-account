@@ -19,6 +19,7 @@ import org.goldenport.protocol.operation.OperationResponse
 import org.goldenport.datatype.{EmailAddress, Identifier, I18nTitle, Name, ObjectId, PhoneNumber}
 import org.simplemodeling.model.datatype.EntityId
 import org.simplemodeling.model.directive.{Condition, Update}
+import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.simplemodeling.model.value.{AuditAttributes, ContentAttributes, ContextualAttributes, DescriptiveAttributes, LifecycleAttributes, MediaAttributes, NameAttributes, PublicationAttributes, ResourceAttributes, SecurityAttributes}
@@ -31,10 +32,10 @@ import org.simplemodeling.textus.useraccount.datatype.{UserAccountExternalSubjec
 /*
  * @since   Apr.  6, 2026
  *  version Apr. 25, 2026
- * @version Jul. 15, 2026
+ * @version Jul. 16, 2026
  * @author  ASAMI, Tomoharu
  */
-final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
+final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private def _lifecycle_attributes: LifecycleAttributes =
     LifecycleAttributes(
       java.time.Instant.EPOCH,
@@ -46,18 +47,58 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
     )
 
   "ComponentFactory status policy" should {
+    "expose the CML status vocabulary, operation types, and transition topology" in {
+      Given("the account status powertype and state machine generated from CML")
+      val component = new UserAccountComponent()
+
+      When("the generated model contract is inspected")
+      val lifecycle = component.stateMachineDefinitions.find(_.name == "status").getOrElse(
+        fail("account status state-machine metadata is missing")
+      )
+      val transitions = component.stateMachineTransitionRules.flatMap { rule =>
+        for {
+          from <- rule.fromState
+          to <- rule.toState
+        } yield from -> to
+      }.toSet
+      val updatestatus = component.operationDefinitions.find(_.name == "updateUserStatus").flatMap(
+        _.parameters.find(_.name == "status")
+      ).getOrElse(fail("updateUserStatus status metadata is missing"))
+      val liststatus = component.operationDefinitions.find(_.name == "listUserAccounts").flatMap(
+        _.parameters.find(_.name == "status")
+      ).getOrElse(fail("listUserAccounts status metadata is missing"))
+
+      Then("the generated powertype preserves the external and datastore contracts")
+      UserAccountStatus.from("provisional") shouldBe Some(UserAccountStatus.provisional)
+      UserAccountStatus.fromDbValue(0) shouldBe Some(UserAccountStatus.provisional)
+      UserAccountStatus.fromDbValue(3) shouldBe Some(UserAccountStatus.suspended)
+      UserAccountStatus.from("active") shouldBe None
+
+      And("entity transitions and matching operation fields use the same status contract")
+      lifecycle.states shouldBe Vector("provisional", "registered", "formal", "suspended")
+      transitions shouldBe Set(
+        "provisional" -> "formal",
+        "provisional" -> "suspended",
+        "registered" -> "suspended",
+        "formal" -> "suspended",
+        "suspended" -> "registered"
+      )
+      updatestatus.datatype shouldBe "UserAccountStatus"
+      liststatus.datatype shouldBe "UserAccountStatus"
+    }
+
     "parse declared states" in {
-      ComponentFactory.parseStatus("provisional").toOption shouldBe Some(UserAccountStatus.Provisional)
-      ComponentFactory.parseStatus("registered").toOption shouldBe Some(UserAccountStatus.Registered)
-      ComponentFactory.parseStatus("formal").toOption shouldBe Some(UserAccountStatus.Formal)
-      ComponentFactory.parseStatus("suspended").toOption shouldBe Some(UserAccountStatus.Suspended)
+      ComponentFactory.parseStatus("provisional").toOption shouldBe Some(UserAccountStatus.provisional)
+      ComponentFactory.parseStatus("registered").toOption shouldBe Some(UserAccountStatus.registered)
+      ComponentFactory.parseStatus("formal").toOption shouldBe Some(UserAccountStatus.formal)
+      ComponentFactory.parseStatus("suspended").toOption shouldBe Some(UserAccountStatus.suspended)
     }
 
     "decode datastore db values" in {
-      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read(0) shouldBe Some(UserAccountStatus.Provisional)
-      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read(1) shouldBe Some(UserAccountStatus.Registered)
-      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read("2") shouldBe Some(UserAccountStatus.Formal)
-      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read(3L) shouldBe Some(UserAccountStatus.Suspended)
+      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read(0) shouldBe Some(UserAccountStatus.provisional)
+      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read(1) shouldBe Some(UserAccountStatus.registered)
+      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read("2") shouldBe Some(UserAccountStatus.formal)
+      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read(3L) shouldBe Some(UserAccountStatus.suspended)
     }
 
     "reject unknown states" in {
@@ -66,28 +107,28 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
     }
 
     "allow only declared lifecycle transitions" in {
-      ComponentFactory.requireTransition(UserAccountStatus.Provisional, UserAccountStatus.Formal).toOption.isDefined shouldBe true
-      ComponentFactory.requireTransition(UserAccountStatus.Provisional, UserAccountStatus.Suspended).toOption.isDefined shouldBe true
-      ComponentFactory.requireTransition(UserAccountStatus.Suspended, UserAccountStatus.Registered).toOption.isDefined shouldBe true
+      ComponentFactory.requireTransition(UserAccountStatus.provisional, UserAccountStatus.formal).toOption.isDefined shouldBe true
+      ComponentFactory.requireTransition(UserAccountStatus.provisional, UserAccountStatus.suspended).toOption.isDefined shouldBe true
+      ComponentFactory.requireTransition(UserAccountStatus.suspended, UserAccountStatus.registered).toOption.isDefined shouldBe true
 
-      ComponentFactory.requireTransition(UserAccountStatus.Registered, UserAccountStatus.Formal).toOption.isDefined shouldBe false
-      ComponentFactory.requireTransition(UserAccountStatus.Formal, UserAccountStatus.Registered).toOption.isDefined shouldBe false
-      ComponentFactory.requireTransition(UserAccountStatus.Suspended, UserAccountStatus.Formal).toOption.isDefined shouldBe false
+      ComponentFactory.requireTransition(UserAccountStatus.registered, UserAccountStatus.formal).toOption.isDefined shouldBe false
+      ComponentFactory.requireTransition(UserAccountStatus.formal, UserAccountStatus.registered).toOption.isDefined shouldBe false
+      ComponentFactory.requireTransition(UserAccountStatus.suspended, UserAccountStatus.formal).toOption.isDefined shouldBe false
     }
 
     "allow authentication only for loginable states" in {
-      ComponentFactory.requireAuthenticatable(UserAccountStatus.Registered).toOption.isDefined shouldBe true
-      ComponentFactory.requireAuthenticatable(UserAccountStatus.Formal).toOption.isDefined shouldBe true
+      ComponentFactory.requireAuthenticatable(UserAccountStatus.registered).toOption.isDefined shouldBe true
+      ComponentFactory.requireAuthenticatable(UserAccountStatus.formal).toOption.isDefined shouldBe true
 
-      ComponentFactory.requireAuthenticatable(UserAccountStatus.Provisional).toOption.isDefined shouldBe false
-      ComponentFactory.requireAuthenticatable(UserAccountStatus.Suspended).toOption.isDefined shouldBe false
+      ComponentFactory.requireAuthenticatable(UserAccountStatus.provisional).toOption.isDefined shouldBe false
+      ComponentFactory.requireAuthenticatable(UserAccountStatus.suspended).toOption.isDefined shouldBe false
     }
 
     "map account status into common activation status" in {
-      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.Provisional) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Inactive
-      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.Registered) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Active
-      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.Formal) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Active
-      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.Suspended) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Deactivated
+      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.provisional) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Inactive
+      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.registered) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Active
+      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.formal) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Active
+      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.suspended) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Deactivated
     }
 
     "require a non-empty promotion proof token" in {
@@ -415,8 +456,8 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
 
     "build status update fields with synchronized activation status" in {
       given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
-      val changes = ComponentFactory.statusUpdateFields(UserAccountStatus.Suspended, Some("policy_violation"))
-      changes.status shouldBe Update.set(UserAccountStatus.Suspended)
+      val changes = ComponentFactory.statusUpdateFields(UserAccountStatus.suspended, Some("policy_violation"))
+      changes.status shouldBe Update.set(UserAccountStatus.suspended)
       changes.suspendedBy.isSet shouldBe true
       changes.suspensionReason shouldBe Update.set(UserAccountSuspensionReason("policy_violation"))
       changes.suspendedAt.isSet shouldBe true
@@ -425,8 +466,8 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
 
     "clear suspension fields when status is restored" in {
       given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
-      val changes = ComponentFactory.statusUpdateFields(UserAccountStatus.Registered)
-      changes.status shouldBe Update.set(UserAccountStatus.Registered)
+      val changes = ComponentFactory.statusUpdateFields(UserAccountStatus.registered)
+      changes.status shouldBe Update.set(UserAccountStatus.registered)
       changes.suspendedAt shouldBe Update.setNull
       changes.suspendedBy shouldBe Update.setNull
       changes.suspensionReason shouldBe Update.setNull
@@ -564,7 +605,7 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers {
       suspendedAt = None,
       suspendedBy = None,
       suspensionReason = None,
-      status = UserAccountStatus.Registered
+      status = UserAccountStatus.registered
     )
     EntityStore.standard().create(entity).map(_ => ())
   }
