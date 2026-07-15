@@ -54,7 +54,33 @@ final class OperationContractSpec extends AnyWordSpec with Matchers with GivenWh
       actual should have size expected.size
       actual should contain theSameElementsAs expected
     }
+
+    "use the entity semantic types for matching operation fields" in {
+      Given("the generated account entity and operation metadata")
+      val component = UserAccountComponent()
+
+      When("matching entity and operation fields are compared")
+      val registerlogin = _parameter_datatype(component, "register", "loginName")
+      val lookuplogin = _parameter_datatype(component, "lookupUserByLoginName", "loginName")
+      val suspensionreason = _parameter_datatype(component, "updateUserStatus", "suspensionReason")
+
+      Then("login name and suspension reason keep one semantic type across every boundary")
+      registerlogin shouldBe "UserAccountLoginName"
+      lookuplogin shouldBe "UserAccountLoginName"
+      suspensionreason shouldBe "UserAccountSuspensionReason"
+    }
   }
+
+  private def _parameter_datatype(
+    component: UserAccountComponent,
+    operationname: String,
+    parametername: String
+  ): String =
+    component.operationDefinitions.find(_.name == operationname).flatMap(
+      _.parameters.find(_.name == parametername)
+    ).map(_.datatype).getOrElse(
+      fail(s"$operationname.$parametername metadata is missing")
+    )
 
   private def _contract(
     name: String,
