@@ -1,6 +1,8 @@
 package org.simplemodeling.textus.useraccount
 
 import org.goldenport.datatype.{Password, Token}
+import org.goldenport.protocol.{Property, Request}
+import org.goldenport.schema.{DataConfidentiality, Multiplicity, WebValidationHints}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -120,6 +122,45 @@ final class OperationContractSpec extends AnyWordSpec with Matchers with GivenWh
       And("the field-specific identifier limit is enforced")
       an[IllegalArgumentException] should be thrownBy
         UserLogin(Some(Token("a" * 321)), password)
+    }
+
+    "retain semantic datatypes in automatic entity operation metadata" in {
+      Given("the automatic entity search operation generated from the UserAccount entity")
+
+      When("its runtime request metadata is inspected")
+      val operation = UserAccountComponent.EntityService.SearchUserAccountOperation
+      val parameters = operation.specification.request.parameters.
+        map(parameter => parameter.name -> parameter).toMap
+
+      Then("predefined, nominal, and powertype fields keep their canonical datatypes")
+      parameters("title").datatype.name shouldBe "I18nTitle"
+      parameters("email").datatype.name shouldBe "EmailAddress"
+      parameters("loginName").datatype.name shouldBe "UserAccountLoginName"
+      parameters("externalSubjectId").datatype.name shouldBe "UserAccountExternalSubjectId"
+      parameters("status").datatype.name shouldBe "UserAccountStatus"
+
+      And("the optional search projection retains multiplicity, length, and confidentiality")
+      parameters("email").multiplicity shouldBe Multiplicity.ZeroOne
+      parameters("email").web.required shouldBe Some(false)
+      parameters("email").web.validation shouldBe WebValidationHints(minLength = Some(3), maxLength = Some(254))
+      parameters("externalSubjectId").web.validation shouldBe WebValidationHints(minLength = Some(1), maxLength = Some(512))
+      parameters("externalSubjectId").confidentiality shouldBe DataConfidentiality.Personal
+
+      And("automatic request construction accepts valid semantic input and rejects invalid input")
+      val validrequest = Request.of(
+        component = UserAccountComponent.name,
+        service = "entity",
+        operation = "searchUserAccount",
+        properties = List(Property("externalSubjectId", "subject-1", None))
+      )
+      val invalidrequest = Request.of(
+        component = UserAccountComponent.name,
+        service = "entity",
+        operation = "searchUserAccount",
+        properties = List(Property("externalSubjectId", "", None))
+      )
+      operation.createOperationRequest(validrequest).isSuccess shouldBe true
+      operation.createOperationRequest(invalidrequest).isFaillure shouldBe true
     }
   }
 
