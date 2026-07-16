@@ -15,6 +15,7 @@ import org.goldenport.protocol.{Property, Request}
 import org.goldenport.protocol.operation.OperationResponse
 import org.goldenport.protocol.operation.OperationResponse.RecordResponse
 import org.goldenport.record.Record
+import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.simplemodeling.model.datatype.EntityId
@@ -38,7 +39,7 @@ import java.security.MessageDigest
  * @version Jul. 16, 2026
  * @author  ASAMI, Tomoharu
  */
-final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
+final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private def _lifecycle_attributes: LifecycleAttributes =
     LifecycleAttributes(
       java.time.Instant.EPOCH,
@@ -254,7 +255,8 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       result.toOption.isDefined shouldBe true
     }
 
-    "register a user with loginName and resolve it by loginName lookup" in {
+    "register exact case-sensitive login names and enforce exact uniqueness" in {
+      Given("an anonymous registration context")
       val fixture = _fixture()
       val component = _component()
       val anonymousctx = _with_security(
@@ -264,6 +266,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
         extraAttributes = Map("anonymous" -> "true")
       )
 
+      When("a lowercase login name is registered and resolved by exact lookup")
       val registered = _execute_request(
         component,
         anonymousctx,
@@ -300,6 +303,54 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers {
       response.getString("email") shouldBe Some("alice@example.com")
       response.getString("locale") shouldBe Some("ja-JP")
       response.getString("timeZone").orElse(response.getString("timeZone")) shouldBe Some("Asia/Tokyo")
+
+      Then("the stored value is preserved and a differently cased lookup does not match")
+      val wrongcase = _execute_request(
+        component,
+        anonymousctx,
+        Request.ofService(
+          "User",
+          "lookupUserByLoginName",
+          properties = List(Property("loginName", "Alice", None))
+        )
+      )
+      wrongcase.isFaillure shouldBe true
+
+      And("the differently cased identity can be registered independently")
+      val casevariant = _execute_request(
+        component,
+        anonymousctx,
+        Request.ofService(
+          "User",
+          "register",
+          properties = List(
+            Property("name", "Alice Uppercase", None),
+            Property("title", "member", None),
+            Property("loginName", "Alice", None),
+            Property("email", "alice-uppercase@example.com", None),
+            Property("password", "secret", None)
+          )
+        )
+      )
+      casevariant.toOption.isDefined shouldBe true
+
+      And("an exact duplicate is rejected even when its email differs")
+      val duplicate = _execute_request(
+        component,
+        anonymousctx,
+        Request.ofService(
+          "User",
+          "register",
+          properties = List(
+            Property("name", "Alice Duplicate", None),
+            Property("title", "member", None),
+            Property("loginName", "alice", None),
+            Property("email", "alice-duplicate@example.com", None),
+            Property("password", "secret", None)
+          )
+        )
+      )
+      duplicate.isFaillure shouldBe true
     }
 
     "execute login for a registered user" in {
