@@ -87,12 +87,16 @@ Git管理する launcher 設定は `conf/cncf/launcher.yaml`、CNCF runtime 設�
 
 ## 配備フロー
 
-`textus-user-account` を配布用 CAR として登録する場合は、まず release 版の
-version を `build.sbt` に設定する。例:
+公開済み stable は `0.1.4`。Phase 16 は生成sourceとcontractを意図的に
+変更するため、互換adapterを追加せず次のbreaking development versionを使う。
 
 ```scala
-ThisBuild / version := "0.1.1"
+ThisBuild / version := "0.6.0-SNAPSHOT"
 ```
+
+`build.sbt` と `project.yaml` の component version は同じ値にする。
+配布時はCAR publish workflowでrelease版へ変更し、生成される
+`component-descriptor.json` にも同じversionが入ることを検証する。
 
 Git に登録するコンポーネント情報は `project.yaml` で管理する。
 Git管理する Cozy operation defaults は `conf/cozy/config.yaml` に置き、
