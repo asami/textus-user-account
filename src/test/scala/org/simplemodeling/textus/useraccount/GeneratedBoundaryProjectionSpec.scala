@@ -2,11 +2,12 @@ package org.simplemodeling.textus.useraccount
 
 import org.goldenport.configuration.{Configuration, ConfigurationTrace, ResolvedConfiguration}
 import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentOrigin}
-import org.goldenport.cncf.http.StaticFormAppRenderer
+import org.goldenport.cncf.http.{StaticFormAppRenderer, WebSchemaResolver}
 import org.goldenport.cncf.openapi.OpenApiProjector
 import org.goldenport.cncf.projection.HelpProjection
 import org.goldenport.cncf.subsystem.Subsystem
 import org.goldenport.record.Record
+import org.goldenport.schema.DataConfidentiality
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -69,6 +70,30 @@ final class GeneratedBoundaryProjectionSpec extends AnyWordSpec with Matchers wi
         s"externalSubjectId: ${parameter.datatype.name} ${parameter.multiplicity.mark} " +
           s"[min-length=$minlength, max-length=$maxlength]"
       ) shouldBe true
+    }
+
+    "keep persisted hashes outside descriptive display and redact them by generated confidentiality" in {
+      Given("the generated Credential schema containing its persisted password hash")
+      val schema = entity.Credential.schema
+      val passwordhash = schema.columns.find(_.name.value == "passwordHash").getOrElse(
+        fail("Credential passwordHash schema column is missing")
+      )
+
+      When("the standard Web projection consumes the generated schema")
+      val webfield = WebSchemaResolver.fromSchema(schema).find(_.name == "passwordHash").getOrElse(
+        fail("Credential passwordHash Web field is missing")
+      )
+
+      Then("the persisted opaque value remains a nominal secret rather than descriptive text")
+      passwordhash.domain.datatype.name shouldBe "UserAccountPasswordHash"
+      passwordhash.confidentiality shouldBe DataConfidentiality.Secret
+      schema.columns.find(_.name.value == "descriptiveAttributes").map(_.confidentiality) shouldBe
+        Some(DataConfidentiality.Public)
+
+      And("generic diagnostics redact it and Web accepts it only through a secret control")
+      passwordhash.confidentiality.shouldRedactByDefault shouldBe true
+      webfield.confidentiality shouldBe DataConfidentiality.Secret
+      webfield.controlType shouldBe "password"
     }
   }
 
