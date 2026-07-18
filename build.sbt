@@ -1,59 +1,30 @@
 import org.goldenport.cozy.CozyPlugin.autoImport._
 import sbt.Keys.*
 
-val scala3Version = "3.3.8"
-val cncfVersion = "0.5.1-SNAPSHOT"
-
-ThisBuild / organization := "org.textus"
-ThisBuild / version := "0.6.0-SNAPSHOT"
-
-lazy val root = (project in file("."))
+lazy val root = project
+  .in(file("."))
   .enablePlugins(org.goldenport.cozy.CozyPlugin)
   .settings(
-    name := "textus-user-account",
-    scalaVersion := scala3Version,
-    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked"),
-    cozyGeneratorBackend := "cozy",
-    cozyGenerationVersionOverrides ++= Map(
-      "generation.versions.cncf" -> cncfVersion
-    ),
-    resolvers ++= Seq(
-      Resolver.defaultLocal,
-      Resolver.mavenLocal,
-      "SimpleModeling.org" at "https://www.simplemodeling.org/repository/maven"
-    ),
-    libraryDependencies ++= Seq(
-      "org.goldenport" %% "goldenport-cncf" % cncfVersion,
-      "org.scalatest" %% "scalatest" % "3.2.19" % Test
-    ),
-    cozyManifestMetadata ++= Map(
-      "name" -> name.value,
-      "version" -> version.value,
-      "component" -> "textus-user-account",
-      "boundedContext" -> "identity",
-      "domain" -> "user-account"
-    ),
-    publish := {
-      val _ = cozyPublishCar.value
-      ()
-    },
-    publishLocal := {
-      val _ = cozyPublishLocalCar.value
-      ()
-    },
-    versionScheme := Some("early-semver"),
-    publishMavenStyle := true,
-    publishTo := {
-      val repo = sys.env.get("SIMPLEMODELING_MAVEN_LOCAL")
-        .map(file)
-        .getOrElse(baseDirectory.value / "maven-local")
+    organization := UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "project.organization"),
+    name := UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "project.name"),
+    version := UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "project.component.version"),
+    scalaVersion := UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "build.scalaVersion"),
+    useCoursier := false,
 
-      Some(
-        Resolver.file(
-          "local-simplemodeling-maven",
-          repo
-        )
-      )
-    },
-    Test / fork := false
+    resolvers += Resolver.defaultLocal,
+    resolvers += Resolver.file("Local Ivy", file(Path.userHome.absolutePath + "/.ivy2/local"))(Resolver.ivyStylePatterns),
+    resolvers += "Local Maven Repository" at ("file://" + Path.userHome.absolutePath + "/.m2/repository"),
+    resolvers += "SimpleModeling.org" at "https://www.simplemodeling.org/repository/maven",
+    libraryDependencies ++= UserAccountProjectYamlBuild.dependencies(cozyProjectMetadata.value),
+
+    cozyGeneratorBackend := "cozy",
+    cozyDelegateProjectDir := None,
+    cozyDelegateCommand := Seq("cozy"),
+    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked"),
+    cozyGenerationVersionOverrides += "generation.versions.cncf" -> "0.5.1-SNAPSHOT",
+    versionScheme := Some("early-semver"),
+    Test / fork := false,
+    cozyManifestMetadata ++=
+      cozyProjectMetadata.value.mapUnder("packaging.car.manifest_metadata") ++
+        Map("component" -> UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "project.component.name"))
   )
