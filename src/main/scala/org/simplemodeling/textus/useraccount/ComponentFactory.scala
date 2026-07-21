@@ -33,7 +33,7 @@ import org.simplemodeling.model.directive.{Condition, Update}
 import org.simplemodeling.model.statemachine.ActivationStatus
 import org.simplemodeling.model.value.{ResourceAttributes, ResourceAttributesUpdate}
 
-import org.simplemodeling.textus.useraccount.datatype.{UserAccountClientId, UserAccountDeviceInfo, UserAccountExternalSubjectId, UserAccountLoginName, UserAccountPasswordHash, UserAccountSessionReference, UserAccountSuspendedBy, UserAccountSuspensionReason, UserAccountTokenHash, UserAccountUserAgent}
+import org.simplemodeling.textus.useraccount.datatype.{UserAccountClientId, UserAccountDeviceInfo, UserAccountLoginName, UserAccountPasswordHash, UserAccountSessionReference, UserAccountSuspendedBy, UserAccountSuspensionReason, UserAccountTokenHash, UserAccountUserAgent}
 import org.simplemodeling.textus.useraccount.entity.{AccessSession => AccessSessionEntity, Credential => CredentialEntity, RefreshSession => RefreshSessionEntity, UserAccount => UserAccountEntity, UserProfile => UserProfileEntity}
 import org.simplemodeling.textus.useraccount.entity.create.{AccessSession => AccessSessionCreate, Credential => CredentialCreate, RefreshSession => RefreshSessionCreate, UserAccount => UserAccountCreate}
 import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, Credential => CredentialQuery, RefreshSession => RefreshSessionQuery, UserAccount => UserAccountQuery, UserProfile => UserProfileQuery}
@@ -45,7 +45,7 @@ import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => Acc
  *  version Apr. 25, 2026
  *  version May.  9, 2026
  *  version Jun. 18, 2026
- * @version Jul. 16, 2026
+ * @version Jul. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePlanProvider:
@@ -410,11 +410,10 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
           title = Condition.any[I18nTitle],
           email = emailAddress.map(Condition.is[EmailAddress]).getOrElse(Condition.any[EmailAddress]),
           loginName = loginName.map(UserAccountLoginName.apply).map(Condition.is[UserAccountLoginName]).getOrElse(Condition.any[UserAccountLoginName]),
-          externalSubjectId = Condition.any[UserAccountExternalSubjectId],
           emailVerifiedAt = Condition.any[Instant],
           phoneNumber = Condition.any[PhoneNumber],
-          locale = Condition.any[Locale],
-          timeZone = Condition.any[TimeZone],
+          locale = Condition.any[java.util.Locale],
+          timeZone = Condition.any[java.util.TimeZone],
           phoneVerifiedAt = Condition.any[Instant],
           lastLoginAt = Condition.any[Instant],
           passwordChangedAt = Condition.any[Instant],

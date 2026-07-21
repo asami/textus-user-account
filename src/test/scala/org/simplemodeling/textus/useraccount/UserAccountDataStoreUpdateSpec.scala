@@ -36,7 +36,7 @@ import java.security.MessageDigest
  * @since   Apr.  7, 2026
  *  version Apr. 25, 2026
  *  version Jun. 18, 2026
- * @version Jul. 16, 2026
+ * @version Jul. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -1878,7 +1878,6 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       contextualAttribute = ContextualAttributes(),
       email = EmailAddress.parse(email).TAKE,
       loginName = loginName.map(UserAccountLoginName(_)),
-      externalSubjectId = None,
       emailVerifiedAt = emailVerifiedAt,
       phoneNumber = phoneNumber.map(PhoneNumber.parse(_).TAKE),
       locale = locale.map(java.util.Locale.forLanguageTag),

@@ -23,8 +23,12 @@
     - `docs/strategy/textus-user-account-strategy.md`
   - Sub-items:
     - TU-03a account/profile boundary impact
-      - Status: OPEN
+      - Status: DONE
       - Target: confirm that external-provider login extends account/security behavior without collapsing `UserAccount` and `UserProfile`
+      - Evidence:
+        - `UserAccount` no longer carries `externalSubjectId` in `src/main/cozy/user-account.cml`
+        - strategy/journal/CML now agree that external provider subject linkage belongs outside `UserAccount`
+        - `sbt --batch test` passed on July 21, 2026 after boundary-alignment changes
     - TU-03b local authentication and federation separation
       - Status: OPEN
       - Target: keep password `Credential` separate from external identity linkage

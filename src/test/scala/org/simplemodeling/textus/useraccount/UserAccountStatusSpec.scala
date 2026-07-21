@@ -27,12 +27,12 @@ import org.simplemodeling.textus.useraccount.entity.{UserAccount => UserAccountE
 import org.simplemodeling.textus.useraccount.entity.create.{UserAccount => UserAccountCreateEntity}
 import org.simplemodeling.textus.useraccount.entity.query.{UserAccount => UserAccountQuery}
 import org.simplemodeling.textus.useraccount.entity.create.UserAccount.given
-import org.simplemodeling.textus.useraccount.datatype.{UserAccountExternalSubjectId, UserAccountLoginName, UserAccountSuspendedBy, UserAccountSuspensionReason}
+import org.simplemodeling.textus.useraccount.datatype.{UserAccountLoginName, UserAccountSuspendedBy, UserAccountSuspensionReason}
 
 /*
  * @since   Apr.  6, 2026
  *  version Apr. 25, 2026
- * @version Jul. 16, 2026
+ * @version Jul. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -168,7 +168,6 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
         title = Condition.any[I18nTitle],
         email = Condition.any[EmailAddress],
         loginName = Condition.any[UserAccountLoginName],
-        externalSubjectId = Condition.any[UserAccountExternalSubjectId],
         emailVerifiedAt = Condition.any[java.time.Instant],
         phoneNumber = Condition.any[PhoneNumber],
         locale = Condition.any[java.util.Locale],
@@ -594,7 +593,6 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
       contextualAttribute = ContextualAttributes(),
       email = EmailAddress.parse(email).TAKE,
       loginName = None,
-      externalSubjectId = None,
       emailVerifiedAt = None,
       phoneNumber = None,
       locale = None,

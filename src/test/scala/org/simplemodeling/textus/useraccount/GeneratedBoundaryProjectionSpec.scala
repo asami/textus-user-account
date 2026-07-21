@@ -6,70 +6,54 @@ import org.goldenport.cncf.http.{StaticFormAppRenderer, WebSchemaResolver}
 import org.goldenport.cncf.openapi.OpenApiProjector
 import org.goldenport.cncf.projection.HelpProjection
 import org.goldenport.cncf.subsystem.Subsystem
-import org.goldenport.record.Record
 import org.goldenport.schema.DataConfidentiality
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import org.simplemodeling.textus.useraccount.datatype.UserAccountExternalSubjectId
 
 /*
  * @since   Jul. 16, 2026
- * @version Jul. 16, 2026
+ * @version Jul. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 final class GeneratedBoundaryProjectionSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   "User Account generated boundary projections" should {
-    "preserve one external subject contract from datastore encoding through Form, REST, and Help" in {
-      Given("the generated external subject scalar and automatic searchUserAccount operation")
+    "keep searchUserAccount focused on account-core fields rather than profile or federation-link details" in {
+      Given("the automatic searchUserAccount operation generated from the narrowed UserAccount core")
       val component = _component()
       val subsystem = component.subsystem.getOrElse(fail("User Account subsystem is missing"))
       val servicename = UserAccountComponent.EntityService.name
       val operationname = UserAccountComponent.EntityService.SearchUserAccountOperation.name
-      val parameter = UserAccountComponent.EntityService.SearchUserAccountOperation.
-        specification.request.parameters.find(_.name == "externalSubjectId").getOrElse(
-          fail("searchUserAccount externalSubjectId parameter is missing")
-        )
-      val minlength = parameter.web.validation.minLength.getOrElse(fail("externalSubjectId minimum length is missing"))
-      val maxlength = parameter.web.validation.maxLength.getOrElse(fail("externalSubjectId maximum length is missing"))
-      val subjectid = UserAccountExternalSubjectId("issuer:subject-42")
+      val parameters = UserAccountComponent.EntityService.SearchUserAccountOperation.specification.request.parameters
 
-      When("the scalar and standard CNCF boundary projectors consume the generated contract")
-      val restored = UserAccountExternalSubjectId.createC(Record.dataAuto("value" -> subjectid.toDataStore())).TAKE
+      When("the standard CNCF boundary projectors consume the generated contract")
       val form = StaticFormAppRenderer().
         renderOperationForm(subsystem, component.name, servicename, operationname).
         map(_.body).
         getOrElse(fail("searchUserAccount form is missing"))
-      val subjectcontrol = _control(form, "externalSubjectId")
       val openapi = OpenApiProjector.forSubsystem(subsystem)
       val help = HelpProjection.projectModel(
         component,
         Some(s"${component.name}.$servicename.$operationname")
       )
 
-      Then("validation and datastore encoding preserve the nominal external subject value")
-      restored shouldBe subjectid
-      restored.toDataStore() shouldBe "issuer:subject-42"
-      UserAccountExternalSubjectId.createC("").isFaillure shouldBe true
+      Then("entity search metadata excludes external-subject federation fields from the account core")
+      parameters.map(_.name) should not contain "externalSubjectId"
+      parameters.map(_.name) should contain ("locale")
+      parameters.map(_.name) should contain ("timeZone")
 
-      And("Form uses the same optional field and canonical length range")
-      subjectcontrol should include ("""name="externalSubjectId"""")
-      subjectcontrol should include (s"""minlength="$minlength"""")
-      subjectcontrol should include (s"""maxlength="$maxlength"""")
-      subjectcontrol should not include (" required")
+      And("Form and REST projections do not leak external-subject linkage into searchUserAccount")
+      form should not include """name="externalSubjectId""""
+      form should include ("""name="locale"""")
+      form should include ("""name="timeZone"""")
+      openapi should not include "\"externalSubjectId\""
+      openapi should include ("\"locale\"")
+      openapi should include ("\"timeZone\"")
 
-      And("REST OpenAPI preserves the same semantic datatype, constraints, and confidentiality")
-      openapi should include (
-        "\"externalSubjectId\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":512," +
-          "\"x-textus-datatype\":\"UserAccountExternalSubjectId\"," +
-          "\"x-textus-confidentiality\":\"personal\"}"
-      )
-
-      And("Help derives the same multiplicity and constraints from the generated parameter")
-      help.details("argumentDetails").contains(
-        s"externalSubjectId: ${parameter.datatype.name} ${parameter.multiplicity.mark} " +
-          s"[min-length=$minlength, max-length=$maxlength]"
-      ) shouldBe true
+      And("Help output stays aligned with the narrowed federation boundary")
+      help.details("argumentDetails").contains("externalSubjectId:") shouldBe false
+      help.details("argumentDetails").contains("locale:") shouldBe false
+      help.details("argumentDetails").contains("timeZone:") shouldBe false
     }
 
     "keep persisted hashes outside descriptive display and redact them by generated confidentiality" in {

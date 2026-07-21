@@ -48,6 +48,10 @@ Typical concerns include:
 - last login / password lifecycle
 - inherited security and audit metadata
 
+Foreign identity owned by an external provider does not belong in `UserAccount`.
+If external federation is enabled, provider subject identifiers and linked
+claims should live in a dedicated federation-link model.
+
 ### UserProfile
 
 `UserProfile` carries broadly common personal profile data and should remain separate from `UserAccount`.
@@ -60,6 +64,11 @@ Common profile concerns include:
 - time zone
 - address
 - organization-support attributes when broadly shared
+
+Profile bootstrap inputs accepted during registration should still resolve into
+`UserProfile`-side data rather than expanding the account core.
+Current runtime may still carry locale/time-zone preferences through
+account-linked state until dedicated profile routing is completed.
 
 Application-specific extensions should not bloat the common profile.
 

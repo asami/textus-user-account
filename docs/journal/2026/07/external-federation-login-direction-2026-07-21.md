@@ -52,6 +52,12 @@ Candidate shape:
 
 This keeps password-secret management and external-subject linkage clearly separated.
 
+It also means the external provider subject should not remain as a direct
+`UserAccount` attribute. `UserAccount` stays focused on internal account and
+security state. Locale/time-zone preferences may still remain on current
+account-linked runtime paths temporarily, but provider subject linkage should
+move out of `UserAccount` into the federation-link side first.
+
 ## Operational Direction
 
 External login should follow this flow:

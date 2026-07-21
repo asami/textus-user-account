@@ -11,7 +11,7 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Jul. 16, 2026
- * @version Jul. 16, 2026
+ * @version Jul. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 final class GeneratedSemanticTypeContractSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -62,7 +62,6 @@ final class GeneratedSemanticTypeContractSpec extends AnyWordSpec with Matchers 
     "userAccountId" -> Set("EntityId"),
     "email" -> Set("EmailAddress"),
     "loginName" -> Set("UserAccountLoginName"),
-    "externalSubjectId" -> Set("UserAccountExternalSubjectId"),
     "phoneNumber" -> Set("PhoneNumber"),
     "locale" -> Set("Locale"),
     "timeZone" -> Set("TimeZone"),

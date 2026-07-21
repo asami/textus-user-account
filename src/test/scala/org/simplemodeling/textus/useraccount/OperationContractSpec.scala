@@ -10,7 +10,7 @@ import org.simplemodeling.textus.useraccount.value.UserLogin
 
 /*
  * @since   Jul. 16, 2026
- * @version Jul. 16, 2026
+ * @version Jul. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 final class OperationContractSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -136,31 +136,25 @@ final class OperationContractSpec extends AnyWordSpec with Matchers with GivenWh
       parameters("title").datatype.name shouldBe "I18nTitle"
       parameters("email").datatype.name shouldBe "EmailAddress"
       parameters("loginName").datatype.name shouldBe "UserAccountLoginName"
-      parameters("externalSubjectId").datatype.name shouldBe "UserAccountExternalSubjectId"
       parameters("status").datatype.name shouldBe "UserAccountStatus"
 
-      And("the optional search projection retains multiplicity, length, and confidentiality")
+      And("the optional search projection retains multiplicity and validation while excluding federation-only fields")
       parameters("email").multiplicity shouldBe Multiplicity.ZeroOne
       parameters("email").web.required shouldBe Some(false)
       parameters("email").web.validation shouldBe WebValidationHints(minLength = Some(3), maxLength = Some(254))
-      parameters("externalSubjectId").web.validation shouldBe WebValidationHints(minLength = Some(1), maxLength = Some(512))
-      parameters("externalSubjectId").confidentiality shouldBe DataConfidentiality.Personal
+      parameters.contains("externalSubjectId") shouldBe false
+      parameters.contains("locale") shouldBe true
+      parameters.contains("timeZone") shouldBe true
 
-      And("automatic request construction accepts valid semantic input and rejects invalid input")
+      And("automatic request construction accepts account-core search input without federation-specific fields")
       val validrequest = Request.of(
         component = UserAccountComponent.name,
         service = "entity",
         operation = "searchUserAccount",
-        properties = List(Property("externalSubjectId", "subject-1", None))
-      )
-      val invalidrequest = Request.of(
-        component = UserAccountComponent.name,
-        service = "entity",
-        operation = "searchUserAccount",
-        properties = List(Property("externalSubjectId", "", None))
+        properties = List(Property("loginName", "subject-1", None))
       )
       operation.createOperationRequest(validrequest).isSuccess shouldBe true
-      operation.createOperationRequest(invalidrequest).isFaillure shouldBe true
+      operation.createOperationRequest(validrequest).toOption.get.properties.map(_.name) should not contain "externalSubjectId"
     }
   }
 

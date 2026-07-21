@@ -279,7 +279,7 @@ Natural future `UserAccount` attributes remain account/security-oriented:
 - suspension timestamp and suspension reason
 - last login timestamp
 - password changed timestamp
-- login identifier or external subject identifier
+- login identifier
 - SMS-oriented security contact such as `phoneNumber` and `phoneVerifiedAt`
 
 ### PROFILE_POLICY
@@ -299,6 +299,11 @@ belong to `UserProfile`-oriented models rather than to the account core.
 
 A generic `UserProfile` may be provided when needed.
 Applications may also define their own profile-like models.
+External-provider foreign identity such as provider subject identifiers also
+belongs outside `UserAccount` and should be modeled in a dedicated federation
+link object.
+Locale/time-zone style runtime preferences may still be carried through current
+account-linked behavior until dedicated profile routing is completed.
 
 ### ROLE_POLICY
 
@@ -1488,7 +1493,7 @@ extends = ["SimpleEntity"]
 
 ### DESCRIPTION
 
-Core user profile and operational account state.
+Core operational account and security state.
 
 ### ATTRIBUTE
 
@@ -1496,7 +1501,6 @@ Core user profile and operational account state.
 |-------------------+-----------+--------------+-------------+-----------------|
 | email             | email                 | 1            |             | personal        |
 | loginName         | UserAccountLoginName | ?            |             | personal        |
-| externalSubjectId | UserAccountExternalSubjectId | ?            |             | personal        |
 | emailVerifiedAt   | instant | ?            |             |                 |
 | phoneNumber       | phone                  | ?            | phone       | personal        |
 | locale            | locale                 | ?            |             |                 |
