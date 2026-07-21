@@ -15,3 +15,38 @@
   - Evidence:
     - `runMain org.simplemodeling.textus.useraccount.cli.UserAccountCommandMain --help` exposes the CLI command surface
     - `runMain org.simplemodeling.textus.useraccount.cli.UserAccountCommandMain command meta.schema` now returns component schema with `artifact`, `services`, `aggregateCollections`, `viewCollections`, and `operationDefinitions`
+
+- TU-03 external federation login design slice
+  - Status: OPEN
+  - Target: provider-agnostic external-federation login direction on top of the existing human-subject authentication/session model, with `auth profile`-based provider selection
+  - Strategy:
+    - `docs/strategy/textus-user-account-strategy.md`
+  - Sub-items:
+    - TU-03a account/profile boundary impact
+      - Status: OPEN
+      - Target: confirm that external-provider login extends account/security behavior without collapsing `UserAccount` and `UserProfile`
+    - TU-03b local authentication and federation separation
+      - Status: OPEN
+      - Target: keep password `Credential` separate from external identity linkage
+    - TU-03c session-model reuse policy
+      - Status: OPEN
+      - Target: reuse internal `AccessSession` / `RefreshSession` after successful provider authentication
+    - TU-03d CNCF integration responsibility split
+      - Status: OPEN
+      - Target: fix callback/input, verification, `SecurityContext` normalization, and chokepoint responsibility split
+    - TU-03e external federation domain/API direction
+      - Status: OPEN
+      - Target: define dedicated external identity-link model and provider-agnostic API direction
+    - TU-03f auth-profile and provider-selection policy
+      - Status: OPEN
+      - Target: define how enabled authentication methods and providers are selected through system/subsystem/component `auth profile`
+    - TU-03g scope boundary and provider rollout policy
+      - Status: OPEN
+      - Target: define provider scope, first rollout order, and custom-component fallback boundary
+  - Working Direction:
+    - add a dedicated external identity link entity instead of extending password `Credential`
+    - reuse existing `AccessSession` / `RefreshSession` after successful external authentication
+    - normalize the final authenticated subject into shared CNCF `SecurityContext`
+    - keep the core provider-agnostic and move provider enablement/selection into `auth profile`
+  - Evidence:
+    - `docs/journal/2026/07/external-federation-login-direction-2026-07-21.md`

@@ -11,7 +11,20 @@
   - [x] CLI command surface exposed
   - [x] `meta.help` / `meta.describe` / `meta.schema` visibility fully verified
   - [x] command/query execution policy alignment fully verified
+- [ ] TU-03 external federation login design slice
+  - [ ] TU-03a account/profile boundary impact fixed
+  - [ ] TU-03b local authentication and federation separation fixed
+  - [ ] TU-03c session-model reuse policy fixed
+  - [ ] TU-03d CNCF integration responsibility split fixed
+  - [ ] TU-03e external federation domain/API direction fixed
+  - [ ] TU-03f auth-profile and provider-selection policy fixed
+  - [ ] TU-03g scope boundary and provider rollout policy fixed
 
 ## Notes
 
 - TU-02 is promoted to DONE after focused checks pass in touched repositories.
+- TU-03 is currently a design-phase item.
+- Current direction: add external federation through a dedicated identity-link entity and continue to issue normal internal sessions after provider authentication.
+- Current direction: keep the `textus-user-account` core provider-agnostic and choose enabled authentication methods/providers through system/subsystem/component `auth profile` policy.
+- TU-03 is decomposed to match the current strategy structure so that phase execution can track each design decision surface explicitly.
+- Strategy reference: `docs/strategy/textus-user-account-strategy.md`
