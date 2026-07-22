@@ -68,10 +68,21 @@
       allow-list rejection, missing-adapter rejection, and successful selected
       adapter dispatch into the standard internal-session path.
 
-- [ ] FL-05 provider rollout and linking policy
+- [x] FL-05 provider rollout and linking policy
   - Target: define first-provider rollout, explicit linking/auto-provisioning
     policy, and custom human-account component fallback
   - Boundary: email alone never links or merges accounts
+  - Evidence:
+    - The base policy is explicit existing-link resolution only: no first-login
+      auto-provisioning, email matching, account merge, revoked-link revival,
+      or provider fallback.
+    - Google OIDC is the first intended built-in adapter; profile enablement
+      without an adapter fails closed. A real adapter must verify issuer,
+      audience, signature, expiry, nonce/state, and code exchange as relevant
+      before creating `VerifiedFederatedIdentity`.
+    - Applications may replace this component with a custom human-account
+      component only through the normalized CNCF `AuthenticationResult`
+      contract, preserving framework chokepoints.
 
 - [ ] FL-06 end-to-end verification and deployment documentation
   - Target: prove success and rejection paths, token redaction, normalized

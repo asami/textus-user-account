@@ -129,3 +129,24 @@ A federation callback must name its provider explicitly. It is dispatched only
 when federation is enabled, the provider is enabled by the resolved profile,
 and an adapter for that provider is registered. Any other state fails closed;
 it does not fall back to local password authentication or another adapter.
+
+## Rollout And Linking Policy
+
+The base rollout policy is explicit linking only. A verified external identity
+that has no `FederatedIdentity` link is rejected; it never creates an account,
+uses an email claim as a link key, or restores a revoked link. A linking UI or
+administrative operation must require a separately authenticated account owner
+or manager before it calls the adapter-facing link API.
+
+Google OIDC is the first intended built-in provider, followed by other standard
+OIDC providers. It is not represented by a fake trusted-claim adapter: a real
+adapter must prove issuer, audience, signature, expiry, nonce/state, and
+authorization-code exchange as applicable before producing
+`VerifiedFederatedIdentity`. Until that adapter exists, enabling `google` in a
+profile fails closed because no adapter is registered.
+
+An application whose account shape or provider policy differs may deploy a
+custom human-account component instead of `textus-user-account`. It must expose
+an `AuthenticationProvider` that returns the same normalized human
+`AuthenticationResult`; CNCF retains session-context propagation,
+authorization, and observability chokepoints.

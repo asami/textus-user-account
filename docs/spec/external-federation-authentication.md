@@ -72,6 +72,22 @@ A disabled local method, disabled federation, profile-disallowed provider, or
 missing adapter SHALL fail closed. Federation input SHALL NOT fall back to local
 password authentication, another enabled provider, or privilege fallback.
 
+### FAUTH-03c: Initial Linking And Provider Rollout
+
+The default first-login policy SHALL require an explicit existing
+`FederatedIdentity` link. No automatic `UserAccount` creation, email-claim
+matching, account merge, or revoked-link reactivation is permitted.
+
+Google OIDC is the first planned built-in adapter. It SHALL verify issuer,
+audience, signature, expiry, nonce/state, and authorization-code exchange as
+applicable before constructing `VerifiedFederatedIdentity`. A profile-enabled
+provider without such an adapter SHALL fail closed.
+
+An application MAY replace `textus-user-account` with a custom human-account
+component. The replacement SHALL return the same normalized human
+`AuthenticationResult` contract to CNCF and SHALL NOT bypass the framework
+security or observability chokepoints.
+
 ### FAUTH-04: Canonical Session Issuance
 
 A successful human authentication SHALL issue the ordinary linked internal
