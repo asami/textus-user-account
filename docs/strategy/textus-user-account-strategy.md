@@ -159,15 +159,21 @@ If the shape is not sufficient:
 
 ## Current Phase Link
 
-This strategy is currently reflected in:
+This strategy is reflected in:
 
-- `docs/phase/phase-10.md`
+- `docs/phase/phase-1.md` for the completed account-component foundation
+- `docs/phase/phase-2.md` for the active federated-login work
 
-Current open design item:
+Current open phase:
 
-- `TU-03 external federation login design slice`
+- `Phase 2: Federated Login`
 
 Supporting discussion records:
 
 - `docs/journal/2026/03/textus-identity-spec-note.md`
 - `docs/journal/2026/07/external-federation-login-direction-2026-07-21.md`
+
+Normative federation documents:
+
+- `docs/design/external-federation-security-integration.md`
+- `docs/spec/external-federation-authentication.md`

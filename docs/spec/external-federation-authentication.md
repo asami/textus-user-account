@@ -1,0 +1,91 @@
+# External Federation Authentication Specification
+
+## Scope
+
+This specification defines the behavior required when an external federation
+provider is enabled for `textus-user-account`. It applies equally to local and
+external human authentication at the point where a verified human subject is
+normalized for CNCF execution.
+
+## Authentication Contract
+
+### FAUTH-01: Provider-Neutral Ingress
+
+CNCF SHALL accept transport credentials and federation callback input, perform
+only transport-safe structural parsing, and select a subject-specific resolver
+from resolved security wiring. CNCF SHALL NOT perform provider-specific token
+or claim verification in transport code.
+
+### FAUTH-02: Provider Verification
+
+The selected human-authentication provider SHALL verify provider-specific
+assertions through its adapter before treating a foreign subject as
+authenticated. Verification includes the provider protocol's required
+signature, issuer, audience, expiry, and callback-state checks where applicable.
+
+An unverifiable assertion SHALL produce an authentication failure. It SHALL NOT
+produce a `SecurityContext`, an internal session, or an authorization result.
+
+### FAUTH-03: Internal Subject Resolution
+
+After verification, `textus-user-account` SHALL resolve the verified foreign
+subject to a `UserAccount` through the federation identity-link model. The
+matching key is the provider identifier plus the stable external subject.
+
+Email alone SHALL NOT link or merge accounts. Account creation and linking
+policy are selected by the active auth profile and are outside this base
+resolution contract.
+
+### FAUTH-04: Canonical Session Issuance
+
+A successful human authentication SHALL issue the ordinary linked internal
+`AccessSession` / `RefreshSession` pair for the resolved `UserAccount`.
+
+The resulting normalized authentication result SHALL identify:
+
+- a user principal;
+- an access-session identifier;
+- the linked refresh-session identifier;
+- authenticated and expiry times; and
+- safe session metadata needed for execution.
+
+Provider tokens, provider cookies, raw access tokens, and raw refresh tokens
+SHALL NOT be included in the normalized ingress authentication result or in
+`ExecutionContext(SecurityContext)`.
+
+### FAUTH-05: Security Context Normalization
+
+CNCF SHALL construct `ExecutionContext(SecurityContext)` after the selected
+resolver returns a successful normalized result. The resulting context SHALL
+represent the subject as `SubjectKind.User` for human authentication and SHALL
+be independent of whether the subject used local credentials or federation.
+
+### FAUTH-06: Chokepoint Enforcement
+
+Authorization and observability SHALL use the normalized
+`ExecutionContext(SecurityContext)` at both of these framework chokepoints:
+
+- `ActionCall` execution;
+- `UnitOfWork` execution.
+
+Neither transport code, provider adapters, nor `textus-user-account` session
+issuance SHALL bypass those chokepoints or grant operation access directly.
+
+### FAUTH-07: Audit Safety
+
+Authentication observability MAY include the authentication method and provider
+identifier. It SHALL NOT include raw credentials, provider assertions, provider
+tokens, internal bearer tokens, refresh tokens, or secret provider claims.
+
+## Required Verification
+
+- Local authentication-provider login SHALL prove that the returned access
+  session is linked to an active refresh session for the same `UserAccount` and
+  that the normalized result is token-redacted.
+- A future external-provider adapter SHALL prove that a verified callback follows
+  the same canonical session and `SecurityContext` path as local authentication.
+- A rejected provider assertion SHALL prove that no internal session and no
+  authenticated `SecurityContext` are created.
+- Framework integration SHALL prove that both `ActionCall` and `UnitOfWork`
+  receive the normalized context and perform their existing authorization and
+  observability responsibilities.

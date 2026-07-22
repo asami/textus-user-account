@@ -1,0 +1,98 @@
+# External Federation Security Integration Design
+
+## Purpose
+
+This design fixes the stable boundary for external federation in
+`textus-user-account`. It promotes the agreed direction from the federation
+journal into a design authority. It does not introduce a provider-specific
+implementation or change the common CNCF transport API.
+
+## Design Intent
+
+External federation is an additional way to establish a human subject. It is
+not a second session system and it is not an authorization mechanism.
+
+The canonical path is:
+
+```text
+Ingress -> CNCF authentication selection -> human-authentication provider
+        -> internal UserAccount -> AccessSession / RefreshSession
+        -> CNCF SecurityContext -> ActionCall -> UnitOfWork
+```
+
+An external provider assertion is accepted only to establish the human subject.
+After that point, CNCF operates on the normal internal session and normalized
+security context. Provider access tokens, refresh tokens, and provider session
+cookies never become CNCF session tokens.
+
+## Responsibility Split
+
+### CNCF
+
+CNCF owns common, subject-neutral security mechanics:
+
+- receive and structurally parse REST/gRPC credentials and federation callback
+  input;
+- select an authentication resolver according to resolved subsystem wiring;
+- hand the selected resolver only the normalized authentication input;
+- construct and propagate `ExecutionContext(SecurityContext)` from a successful
+  resolver result;
+- enforce authorization and record observability at the `ActionCall` and
+  `UnitOfWork` chokepoints.
+
+CNCF does not interpret provider-specific claims, resolve a foreign provider
+subject to a `UserAccount`, issue a human session, or access component-owned
+identity storage.
+
+### textus-user-account
+
+`textus-user-account` is the human-subject authentication provider. It owns:
+
+- local credential verification and local human-account lookup;
+- provider-adapter verification of external assertions and their provider
+  subject semantics;
+- resolution of a verified external subject through the dedicated federation
+  identity-link model when that model is introduced;
+- issuing, rotating, revoking, and resolving internal `AccessSession` and
+  `RefreshSession` entities;
+- returning the normalized human identity/session result that CNCF can turn into
+  `SecurityContext`.
+
+It does not parse HTTP/gRPC transport directly, choose a provider outside the
+resolved auth profile, construct framework request contexts, or bypass CNCF
+authorization and observability chokepoints.
+
+### Provider Adapters
+
+An adapter contains provider-specific protocol behavior: callback exchange,
+signature/issuer/audience/expiry verification, and mapping of verified claims
+to the stable foreign subject. An adapter must return a verified identity result
+or an authentication failure; it must not authorize an operation or mint a
+framework session token.
+
+## Invariants
+
+- `Credential` remains local-secret storage and never stores a provider subject
+  or provider token.
+- A foreign provider subject is resolved by provider plus subject identifier;
+  email alone is not an account-linking key.
+- Every successful human authentication method ends in the same internal
+  `AccessSession` / `RefreshSession` model.
+- `SecurityContext` carries a normalized principal and session metadata, not raw
+  provider credentials or internal bearer/refresh token material.
+- Authorization policy is evaluated from the normalized context only at
+  `ActionCall` and `UnitOfWork`; provider adapters and account operations do not
+  make an independent authorization decision.
+- Observability may record the authentication method and provider identifier as
+  safe provenance, but must not record raw assertions, tokens, or secret claims.
+
+## Extensibility Boundary
+
+Provider enablement and resolver selection are deployment policy. They are
+governed by the system/subsystem/component auth profile and resolved security
+wiring, not by provider-specific public operation names such as
+`loginWithGoogle`.
+
+The dedicated `FederatedIdentity` model and the provider-generic public
+operation/API are separate follow-up work. Their implementation must satisfy
+this design; they do not alter this responsibility split.
