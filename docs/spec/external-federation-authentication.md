@@ -36,6 +36,26 @@ Email alone SHALL NOT link or merge accounts. Account creation and linking
 policy are selected by the active auth profile and are outside this base
 resolution contract.
 
+### FAUTH-03a: Identity-Link Base Contract
+
+`FederatedIdentity` SHALL persist `userAccountId`, provider identifier, stable
+external subject, link time, last-authentication time, and optional revocation
+time. The base API SHALL reject an existing provider plus external-subject key,
+and resolution SHALL fail with a state-conflict error if malformed storage
+contains duplicate links. Deployment storage SHALL enforce the same unique key
+when schema support is available.
+
+The generic resolution API SHALL accept only `VerifiedFederatedIdentity`, which
+contains provider identifier, stable external subject, and verified
+authentication time. It SHALL NOT accept raw provider assertions, provider
+access tokens, provider refresh tokens, callback credentials, or arbitrary
+claims.
+
+When the matching link is absent, revoked, or duplicated, the API SHALL return
+an authentication or state-conflict failure and SHALL NOT create an internal
+session. The base API SHALL NOT auto-provision a `UserAccount`, infer a link
+from email, or reactivate a revoked link.
+
 ### FAUTH-04: Canonical Session Issuance
 
 A successful human authentication SHALL issue the ordinary linked internal
@@ -52,6 +72,9 @@ The resulting normalized authentication result SHALL identify:
 Provider tokens, provider cookies, raw access tokens, and raw refresh tokens
 SHALL NOT be included in the normalized ingress authentication result or in
 `ExecutionContext(SecurityContext)`.
+
+The result MAY include `authenticationMethod=federated` and the provider
+identifier as safe provenance. It SHALL NOT include the external subject.
 
 ### FAUTH-05: Security Context Normalization
 

@@ -1383,6 +1383,14 @@ List/search result projection.
 |-------+--------+--------------+------------+------------|
 | value | string | 1            | 1          | 512        |
 
+## UserAccountFederationProvider
+
+### ATTRIBUTE
+
+| name  | type   | multiplicity | min-length | max-length |
+|-------+--------+--------------+------------+------------|
+| value | string | 1            | 1          | 255        |
+
 ## UserAccountSuspendedBy
 
 ### ATTRIBUTE
@@ -1614,6 +1622,29 @@ Credential aggregate storing hashed secret and owner link.
 |----------------+----------+--------------+-----------------|
 | userAccountId  | entityid | 1            |                 |
 | passwordHash   | UserAccountPasswordHash | 1            | secret          |
+
+## FederatedIdentity
+
+### features
+
+extends = ["SimpleEntity"]
+
+### DESCRIPTION
+
+Verified external-provider identity link for one internal user account.
+The provider and external subject form the lookup key; external email, claims,
+and provider credentials are not persisted here.
+
+### ATTRIBUTE
+
+| name            | type                         | multiplicity | confidentiality |
+|-----------------+------------------------------+--------------+-----------------|
+| userAccountId   | entityid                     | 1            |                 |
+| provider        | UserAccountFederationProvider | 1            | internal        |
+| externalSubject | UserAccountExternalSubjectId | 1            | personal        |
+| linkedAt        | instant                      | 1            |                 |
+| lastAuthenticatedAt | instant                   | ?            |                 |
+| revokedAt       | instant                      | ?            |                 |
 
 ## AccessSession
 

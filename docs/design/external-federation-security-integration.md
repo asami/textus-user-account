@@ -51,8 +51,14 @@ identity storage.
 - local credential verification and local human-account lookup;
 - provider-adapter verification of external assertions and their provider
   subject semantics;
-- resolution of a verified external subject through the dedicated federation
-  identity-link model when that model is introduced;
+- the persisted `FederatedIdentity` link from a provider plus stable external
+  subject to exactly one `UserAccount`;
+- the `VerifiedFederatedIdentity` boundary value. Provider adapters construct it
+  only after verification and it carries provider, stable external subject, and
+  authentication time, never raw assertions, tokens, or claims;
+- provider-neutral link creation and verified-identity resolution APIs. The
+  resolution API accepts only `VerifiedFederatedIdentity`, resolves only an
+  explicit unrevoked link, and issues the normal internal session pair;
 - issuing, rotating, revoking, and resolving internal `AccessSession` and
   `RefreshSession` entities;
 - returning the normalized human identity/session result that CNCF can turn into
@@ -76,6 +82,14 @@ framework session token.
   or provider token.
 - A foreign provider subject is resolved by provider plus subject identifier;
   email alone is not an account-linking key.
+- `FederatedIdentity` has a provider plus external-subject key. The base API
+  rejects an already linked key, and resolution fails closed if malformed data
+  contains duplicates rather than selecting an arbitrary account. Deployment
+  storage SHALL add a matching unique constraint when schema support is
+  available.
+- The base resolution API never auto-provisions an account, infers a link from
+  email, or revives a revoked link. Linking policy is an explicit higher-level
+  decision.
 - Every successful human authentication method ends in the same internal
   `AccessSession` / `RefreshSession` model.
 - `SecurityContext` carries a normalized principal and session metadata, not raw
@@ -91,8 +105,6 @@ framework session token.
 Provider enablement and resolver selection are deployment policy. They are
 governed by the system/subsystem/component auth profile and resolved security
 wiring, not by provider-specific public operation names such as
-`loginWithGoogle`.
-
-The dedicated `FederatedIdentity` model and the provider-generic public
-operation/API are separate follow-up work. Their implementation must satisfy
-this design; they do not alter this responsibility split.
+`loginWithGoogle`. The current generic API is adapter-facing; it is not a CML
+public operation and therefore cannot be called with an unverified provider
+subject. Auth-profile adapter selection is subsequent work.

@@ -24,7 +24,7 @@ import org.simplemodeling.textus.useraccount.entity.create.{AccessSession => Acc
 import org.simplemodeling.textus.useraccount.entity.create.{Credential => CredentialCreateEntity}
 import org.simplemodeling.textus.useraccount.entity.create.{UserProfile => UserProfileCreateEntity}
 import org.simplemodeling.textus.useraccount.entity.create.{UserAccount => UserAccountCreateEntity}
-import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, RefreshSession => RefreshSessionQuery, UserAccount => UserAccountQuery, UserProfile => UserProfileQuery}
+import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, FederatedIdentity => FederatedIdentityQuery, RefreshSession => RefreshSessionQuery, UserAccount => UserAccountQuery, UserProfile => UserProfileQuery}
 import org.simplemodeling.textus.useraccount.entity.update.{UserAccount => UserAccountUpdateEntity}
 import org.simplemodeling.textus.useraccount.entity.create.UserAccount.given
 import org.simplemodeling.textus.useraccount.datatype.{UserAccountLoginName, UserAccountPasswordHash, UserAccountSessionReference, UserAccountTokenHash}
@@ -36,7 +36,7 @@ import java.security.MessageDigest
  * @since   Apr.  7, 2026
  *  version Apr. 25, 2026
  *  version Jun. 18, 2026
- * @version Jul. 21, 2026
+ * @version Jul. 22, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -75,6 +75,68 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         stored.flatMap(_.getString("emailVerifiedAt")) shouldBe Some("2026-04-07T00:00:00Z")
         stored.flatMap(_.getString("phoneNumber")) shouldBe Some("+819012345678")
       }
+    }
+
+    "resolve only linked verified federated identities through ordinary sessions" in {
+      val fixture = _fixture()
+      given ExecutionContext = fixture.executionContext
+      val userid = _user_account_id("federated_identity")
+      val identity = VerifiedFederatedIdentity.create(
+        provider = "google",
+        externalSubject = " provider-subject-001 ",
+        authenticatedAt = java.time.Instant.parse("2026-07-22T00:00:00Z")
+      ).toOption.get
+      _seed_user_account(userid, "federated_owner", "federated@example.com").toOption.isDefined shouldBe true
+
+      When("an unlinked verified subject is resolved")
+      val unlinked = ComponentFactory.authenticateFederatedIdentity(identity)
+
+      Then("authentication fails without creating a session")
+      unlinked.toOption shouldBe empty
+      _stored_records(AccessSessionQuery.collectionId) shouldBe empty
+      _stored_records(RefreshSessionQuery.collectionId) shouldBe empty
+
+      When("the subject is explicitly linked")
+      val linked = ComponentFactory.linkFederatedIdentity(userid, identity)
+      val duplicate = ComponentFactory.linkFederatedIdentity(userid, identity)
+
+      Then("the provider and subject key remains unique")
+      linked.toOption.isDefined shouldBe true
+      duplicate.toOption shouldBe empty
+      duplicate.toString.toLowerCase(java.util.Locale.ROOT) should include("already linked")
+      _stored_records(FederatedIdentityQuery.collectionId).flatMap(_.getString("externalSubject")) shouldBe Vector(" provider-subject-001 ")
+      _stored_records(FederatedIdentityQuery.collectionId).flatMap(_.getString("linkedAt")) should not contain identity.authenticatedAt.toString
+
+      When("the linked verified subject is authenticated")
+      val result = ComponentFactory.authenticateFederatedIdentity(identity)
+
+      Then("the ordinary access and refresh sessions are issued without secrets")
+      val authenticated = result.toOption.get
+      authenticated.attributes.get("authenticationMethod") shouldBe Some("federated")
+      authenticated.attributes.get("federationProvider") shouldBe Some("google")
+      authenticated.attributes.keySet should not contain "accessToken"
+      authenticated.attributes.keySet should not contain "refreshToken"
+      authenticated.session.flatMap(_.refreshSessionId) should not be empty
+      _stored_records(AccessSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+      _stored_records(RefreshSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+      _stored_records(FederatedIdentityQuery.collectionId).flatMap(_.getAny("lastAuthenticatedAt")).nonEmpty shouldBe true
+
+      When("the link is revoked")
+      val linkedIdentity = linked.toOption.get
+      val identityCollection = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(FederatedIdentityQuery.collectionId).toOption.get
+      val identityStore = summon[ExecutionContext].dataStoreSpace.dataStore(identityCollection).toOption.get
+      identityStore.update(
+        identityCollection,
+        org.goldenport.cncf.datastore.DataStore.EntryId(linkedIdentity.id),
+        Record.dataAuto("revokedAt" -> java.time.Instant.parse("2026-07-22T01:00:00Z"))
+      ).toOption.isDefined shouldBe true
+      val revoked = ComponentFactory.authenticateFederatedIdentity(identity)
+
+      Then("authentication is rejected and no additional session is issued")
+      revoked.toOption shouldBe empty
+      revoked.toString.toLowerCase(java.util.Locale.ROOT) should include("revoked")
+      _stored_records(AccessSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+      _stored_records(RefreshSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
     }
 
     "persist direct datastore updates executed through ActionEngine" in {
@@ -1917,6 +1979,19 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     )
     EntityStore.standard().create(entity).map(_ => ())
   }
+
+  private def _stored_records(
+    collectionId: org.simplemodeling.model.datatype.EntityCollectionId
+  )(using ExecutionContext): Vector[Record] =
+    val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(collectionId).toOption.get
+    summon[ExecutionContext]
+      .dataStoreSpace
+      .search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty))
+      .toOption
+      .get
+      .records
+      .toVector
+      .map(ComponentFactory.normalizeDataStoreRecord)
 
   private def _seed_credential(
     userid: EntityId,

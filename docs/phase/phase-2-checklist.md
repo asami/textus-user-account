@@ -28,10 +28,27 @@
     - `sbt --batch test` in `cloud-native-component-framework`: 2,260 succeeded,
       0 failed; `git diff --check` passed for the committed slice.
 
-- [ ] FL-03 federated identity and generic authentication API
+- [x] FL-03 federated identity and generic authentication API
   - Target: define and implement the dedicated identity-link model and
     provider-neutral external authentication API
   - Boundary: no provider-specific `loginWith...` public operation family
+  - Evidence:
+    - `FederatedIdentity` persists the internal account link, provider, opaque
+      external subject, link/authentication timestamps, and optional
+      revocation time; its runtime plan is `StoreOnly` and account aggregate
+      reads include its records.
+    - `VerifiedFederatedIdentity` is the adapter-facing, token-free boundary;
+      `authenticateFederatedIdentity` resolves only explicit unrevoked links,
+      then issues ordinary linked `AccessSession` / `RefreshSession` records.
+    - The base API rejects unlinked and duplicate keys, fails closed for
+      malformed duplicate storage, and does not auto-provision, email-link, or
+      reactivate a revoked link. Deployment storage must add the matching
+      unique constraint once CML schema support is available.
+    - `UserAccountDataStoreUpdateSpec` proves opaque subject preservation,
+      unlinked/duplicate/revoked rejection without extra sessions, standard
+      session-pair issuance, and normalized-result token redaction.
+    - `sbt --batch test`: 103 succeeded, 0 failed; focused datastore spec:
+      54 succeeded, 0 failed; `git diff --check` passed.
 
 - [ ] FL-04 auth profile and provider selection
   - Target: select local/external methods and enabled providers from resolved

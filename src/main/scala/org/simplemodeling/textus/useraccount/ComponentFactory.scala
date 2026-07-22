@@ -33,10 +33,10 @@ import org.simplemodeling.model.directive.{Condition, Update}
 import org.simplemodeling.model.statemachine.ActivationStatus
 import org.simplemodeling.model.value.{ResourceAttributes, ResourceAttributesUpdate}
 
-import org.simplemodeling.textus.useraccount.datatype.{UserAccountClientId, UserAccountDeviceInfo, UserAccountLoginName, UserAccountPasswordHash, UserAccountSessionReference, UserAccountSuspendedBy, UserAccountSuspensionReason, UserAccountTokenHash, UserAccountUserAgent}
-import org.simplemodeling.textus.useraccount.entity.{AccessSession => AccessSessionEntity, Credential => CredentialEntity, RefreshSession => RefreshSessionEntity, UserAccount => UserAccountEntity, UserProfile => UserProfileEntity}
-import org.simplemodeling.textus.useraccount.entity.create.{AccessSession => AccessSessionCreate, Credential => CredentialCreate, RefreshSession => RefreshSessionCreate, UserAccount => UserAccountCreate}
-import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, Credential => CredentialQuery, RefreshSession => RefreshSessionQuery, UserAccount => UserAccountQuery, UserProfile => UserProfileQuery}
+import org.simplemodeling.textus.useraccount.datatype.{UserAccountClientId, UserAccountDeviceInfo, UserAccountExternalSubjectId, UserAccountFederationProvider, UserAccountLoginName, UserAccountPasswordHash, UserAccountSessionReference, UserAccountSuspendedBy, UserAccountSuspensionReason, UserAccountTokenHash, UserAccountUserAgent}
+import org.simplemodeling.textus.useraccount.entity.{AccessSession => AccessSessionEntity, Credential => CredentialEntity, FederatedIdentity => FederatedIdentityEntity, RefreshSession => RefreshSessionEntity, UserAccount => UserAccountEntity, UserProfile => UserProfileEntity}
+import org.simplemodeling.textus.useraccount.entity.create.{AccessSession => AccessSessionCreate, Credential => CredentialCreate, FederatedIdentity => FederatedIdentityCreate, RefreshSession => RefreshSessionCreate, UserAccount => UserAccountCreate}
+import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, Credential => CredentialQuery, FederatedIdentity => FederatedIdentityQuery, RefreshSession => RefreshSessionQuery, UserAccount => UserAccountQuery, UserProfile => UserProfileQuery}
 import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => AccessSessionUpdate, Credential => CredentialUpdate, RefreshSession => RefreshSessionUpdate, UserAccount => UserAccountUpdate}
 
 /*
@@ -45,7 +45,7 @@ import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => Acc
  *  version Apr. 25, 2026
  *  version May.  9, 2026
  *  version Jun. 18, 2026
- * @version Jul. 21, 2026
+ * @version Jul. 22, 2026
  * @author  ASAMI, Tomoharu
  */
 class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePlanProvider:
@@ -117,6 +117,11 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
             .standard()
             .search[CredentialEntity](EntityQuery(CredentialEntity.collectionId, memberquery))(using summon, internalctx)
         )
+        federatedIdentities <- exec_from(
+          EntityStore
+            .standard()
+            .search[FederatedIdentityEntity](EntityQuery(FederatedIdentityEntity.collectionId, memberquery))(using summon, internalctx)
+        )
         accessSessions <- exec_from(
           EntityStore
             .standard()
@@ -132,6 +137,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
           account.toRecord() ++ Record.dataAuto(
             "userProfile" -> profiles.data.map(_.toRecord()),
             "credential" -> credentials.data.map(_.toRecord()),
+            "federatedIdentity" -> federatedIdentities.data.map(_.toRecord()),
             "accessSession" -> accessSessions.data.map(_.toRecord()),
             "refreshSession" -> refreshSessions.data.map(_.toRecord())
           )
@@ -176,6 +182,14 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       ),
       EntityRuntimePlan(
         entityName = CredentialQuery.collectionId.name,
+        memoryPolicy = EntityMemoryPolicy.StoreOnly,
+        workingSet = None,
+        partitionStrategy = PartitionStrategy.byOrganizationMonthUTC,
+        maxPartitions = 64,
+        maxEntitiesPerPartition = 10000
+      ),
+      EntityRuntimePlan(
+        entityName = FederatedIdentityQuery.collectionId.name,
         memoryPolicy = EntityMemoryPolicy.StoreOnly,
         workingSet = None,
         partitionStrategy = PartitionStrategy.byOrganizationMonthUTC,
@@ -2826,6 +2840,75 @@ object ComponentFactory:
     yield
       users.filter(_.loginName.exists(_.value == loginName))
 
+  /**
+   * Creates one explicit link between an internal account and a stable foreign
+   * subject. This is an account-management primitive, not an authentication
+   * operation: callers must apply their linking policy before invoking it.
+   */
+  def linkFederatedIdentity(
+    userId: EntityId,
+    identity: VerifiedFederatedIdentity
+  )(using ctx: ExecutionContext): Consequence[FederatedIdentityEntity] =
+    for
+      _ <- _load_user_account(userId)
+      existing <- _raw_federated_identities(identity)
+      _ <- if (existing.isEmpty)
+        Consequence.unit
+      else
+        Consequence.stateConflict(s"Federated identity is already linked: ${identity.provider}")
+      link0 <- FederatedIdentityCreate.createWithExecutionContextC(
+        Record.dataAuto(
+          "userAccountId" -> userId,
+          "provider" -> UserAccountFederationProvider(identity.provider),
+          "externalSubject" -> UserAccountExternalSubjectId(identity.externalSubject),
+          "linkedAt" -> Instant.now
+        )
+      )
+      link = link0.withResourceAttributes(ResourceAttributes(activationStatus = ActivationStatus.Active))
+      created <- EntityStore.standard().create(link)
+      stored <- _load_federated_identity(created.id)
+    yield
+      stored
+
+  /**
+   * Resolves a provider-verified identity only through an explicit, active
+   * link and issues the standard internal session pair. Raw provider material
+   * is intentionally absent from this API.
+   */
+  def authenticateFederatedIdentity(
+    identity: VerifiedFederatedIdentity
+  )(using ctx: ExecutionContext): Consequence[AuthenticationResult] =
+    for
+      link <- _active_federated_identity(identity)
+      user <- _load_user_account(link.userAccountId)
+      _ <- requireAuthenticatable(user)
+      refresh <- _issue_refresh_session_direct(
+        user.id,
+        None,
+        None,
+        None,
+        None,
+        None
+      )
+      access <- _issue_access_session_direct(
+        user.id,
+        None,
+        Some(refresh.id),
+        refresh.clientId.map(_.value),
+        refresh.deviceInfo.map(_.value),
+        refresh.ipAddress.map(_.value),
+        refresh.userAgent.map(_.value)
+      )
+      _ <- _touch_federated_identity(link.id, identity.authenticatedAt)
+      result = _authentication_result(user, access)
+    yield
+      result.copy(
+        attributes = result.attributes ++ Map(
+          "authenticationMethod" -> "federated",
+          "federationProvider" -> identity.provider
+        )
+      )
+
   def authenticateAccessToken(
     accessToken: String
   )(using ctx: ExecutionContext): Consequence[AuthenticationResult] =
@@ -2886,6 +2969,61 @@ object ComponentFactory:
       sessions <- _normalize_data_store_records(result.records.toVector).traverse(RefreshSessionEntity.createC)
     yield
       sessions.filter(_.tokenHash.value == hashedToken)
+
+  private def _active_federated_identity(
+    identity: VerifiedFederatedIdentity
+  )(using ctx: ExecutionContext): Consequence[FederatedIdentityEntity] =
+    _raw_federated_identities(identity).flatMap {
+      case Vector() =>
+        Consequence.securityAuthenticationRequired("No federated identity matches the verified provider subject.")
+      case Vector(link) if link.revokedAt.isEmpty =>
+        Consequence.success(link)
+      case Vector(_) =>
+        Consequence.securityAuthenticationRequired("The federated identity link is revoked.")
+      case _ =>
+        Consequence.stateConflict("Multiple federated identity links match the verified provider subject.")
+    }
+
+  private def _raw_federated_identities(
+    identity: VerifiedFederatedIdentity
+  )(using ctx: ExecutionContext): Consequence[Vector[FederatedIdentityEntity]] =
+    for
+      cid <- ctx.entityStoreSpace.dataStoreCollection(FederatedIdentityQuery.collectionId)
+      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
+      identities <- _normalize_data_store_records(result.records.toVector).traverse(FederatedIdentityEntity.createC)
+    yield
+      identities.filter(link =>
+        link.provider.value == identity.provider &&
+          link.externalSubject.value == identity.externalSubject
+      )
+
+  private def _load_federated_identity(
+    identityId: EntityId
+  )(using ctx: ExecutionContext): Consequence[FederatedIdentityEntity] =
+    for
+      cid <- ctx.entityStoreSpace.dataStoreCollection(FederatedIdentityQuery.collectionId)
+      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
+      record <- Consequence.successOrEntityNotFound(
+        _normalize_data_store_records(result.records.toVector).find(_record_entity_id_matches(_, identityId))
+      )(identityId)
+      identity <- FederatedIdentityEntity.createC(record)
+    yield
+      identity
+
+  private def _touch_federated_identity(
+    identityId: EntityId,
+    authenticatedAt: Instant
+  )(using ctx: ExecutionContext): Consequence[Unit] =
+    for
+      cid <- ctx.entityStoreSpace.dataStoreCollection(FederatedIdentityQuery.collectionId)
+      ds <- ctx.dataStoreSpace.dataStore(cid)
+      _ <- ds.update(
+        cid,
+        org.goldenport.cncf.datastore.DataStore.EntryId(identityId),
+        _data_store_update_record(Record.dataAuto("lastAuthenticatedAt" -> authenticatedAt))
+      )
+    yield
+      ()
 
   private def _record_entity_id_matches(record: Record, id: EntityId): Boolean =
     record.getAsC[EntityId]("id").toOption.flatten.exists(_ == id) ||
