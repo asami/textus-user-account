@@ -774,7 +774,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       activeaccesscount shouldBe 0
     }
 
-    "authenticate through provider login and restore the same session id" in {
+    "authenticate through authentication-provider local login and restore the same session id" in {
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext
@@ -982,7 +982,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       thrown.getMessage should include ("textus.debug.auth.enabled")
     }
 
-    "return provider-backed current session summary from session id" in {
+    "return authentication-provider local-login current session summary from session id" in {
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext
@@ -1013,7 +1013,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       current.toOption.flatten.get.session.flatMap(_.sessionId) shouldBe Some(sessionid)
     }
 
-    "revoke provider session on logout so subsequent restore fails" in {
+    "revoke authentication-provider local-login session on logout so subsequent restore fails" in {
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext
@@ -1036,7 +1036,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       ))).toOption.flatten.isDefined shouldBe false
     }
 
-    "treat invalid provider session deterministically without throwing" in {
+    "treat invalid authentication-provider local-login session deterministically without throwing" in {
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext
@@ -1049,7 +1049,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       result.toOption shouldBe Some(None)
     }
 
-    "treat invalid provider current session as anonymous" in {
+    "treat invalid authentication-provider local-login current session as anonymous" in {
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext
@@ -1062,7 +1062,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       result.toOption shouldBe Some(None)
     }
 
-    "treat missing stored provider current session as anonymous" in {
+    "treat missing stored authentication-provider local-login current session as anonymous" in {
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext
@@ -1076,7 +1076,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       result.toOption shouldBe Some(None)
     }
 
-    "treat invalid provider logout as already cleared" in {
+    "treat invalid authentication-provider local-login logout as already cleared" in {
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext
@@ -1090,7 +1090,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       result.toOption.flatten shouldBe empty
     }
 
-    "rotate internal token state while preserving external session id" in {
+    "rotate internal token state while preserving authentication-provider session id" in {
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext

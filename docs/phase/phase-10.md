@@ -13,7 +13,7 @@
   - [x] command/query execution policy alignment fully verified
 - [ ] TU-03 external federation login design slice
   - [x] TU-03a account/profile boundary impact fixed
-  - [ ] TU-03b local authentication and federation separation fixed
+  - [x] TU-03b local authentication and federation separation fixed
   - [ ] TU-03c session-model reuse policy fixed
   - [ ] TU-03d CNCF integration responsibility split fixed
   - [ ] TU-03e external federation domain/API direction fixed
@@ -27,5 +27,6 @@
 - Current direction: add external federation through a dedicated identity-link entity and continue to issue normal internal sessions after provider authentication.
 - Current direction: keep the `textus-user-account` core provider-agnostic and choose enabled authentication methods/providers through system/subsystem/component `auth profile` policy.
 - TU-03a is now fixed: `UserAccount` excludes external provider subject linkage while locale/time-zone remain temporary account-linked runtime preferences until dedicated profile routing is completed.
+- TU-03b is now fixed: `Credential` remains local-secret storage (`passwordHash`) only, while the current authentication-provider login path is explicitly treated as local login reuse rather than external federation linkage.
 - TU-03 is decomposed to match the current strategy structure so that phase execution can track each design decision surface explicitly.
 - Strategy reference: `docs/strategy/textus-user-account-strategy.md`

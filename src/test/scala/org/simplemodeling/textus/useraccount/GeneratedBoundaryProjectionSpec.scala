@@ -79,6 +79,27 @@ final class GeneratedBoundaryProjectionSpec extends AnyWordSpec with Matchers wi
       webfield.confidentiality shouldBe DataConfidentiality.Secret
       webfield.controlType shouldBe "password"
     }
+
+    "keep Credential password-only and free from federation-link fields" in {
+      Given("the generated Credential schema")
+      val schema = entity.Credential.schema
+
+      When("the local-secret boundary is inspected directly")
+      val names = schema.columns.map(_.name.value)
+
+      Then("Credential stays focused on local secret material and owner linkage")
+      names should contain ("userAccountId")
+      names should contain ("passwordHash")
+
+      And("future federation-link fields are excluded from Credential")
+      names should not contain "provider"
+      names should not contain "externalSubject"
+      names should not contain "externalEmail"
+      names should not contain "emailVerifiedAt"
+      names should not contain "linkedAt"
+      names should not contain "lastAuthenticatedAt"
+      names should not contain "revokedAt"
+    }
   }
 
   private def _component(): Component = {

@@ -30,8 +30,12 @@
         - strategy/journal/CML now agree that external provider subject linkage belongs outside `UserAccount`
         - `sbt --batch test` passed on July 21, 2026 after boundary-alignment changes
     - TU-03b local authentication and federation separation
-      - Status: OPEN
+      - Status: DONE
       - Target: keep password `Credential` separate from external identity linkage
+      - Evidence:
+        - `src/main/cozy/user-account.cml` keeps `Credential` limited to `userAccountId` + `passwordHash`
+        - `GeneratedBoundaryProjectionSpec` asserts that `Credential` excludes federation-link fields
+        - `ComponentFactory` now names the runtime path as authentication-provider local login rather than provider/federation login
     - TU-03c session-model reuse policy
       - Status: OPEN
       - Target: reuse internal `AccessSession` / `RefreshSession` after successful provider authentication

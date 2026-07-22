@@ -2312,7 +2312,7 @@ object ComponentFactory:
 
     override def login(request: AuthenticationRequest)(using ctx: ExecutionContext): Consequence[Option[AuthenticationResult]] =
       _with_component_application_datastore(component) {
-        _provider_login(component, request, workingset)
+        _local_login_via_authentication_provider(component, request, workingset)
       }
 
     override def logout(request: AuthenticationRequest)(using ctx: ExecutionContext): Consequence[Option[SessionContext]] =
@@ -2418,7 +2418,7 @@ object ComponentFactory:
     shown.contains("Invalid UniversalId format")
   }
 
-  private def _provider_login(
+  private def _local_login_via_authentication_provider(
     component: Component,
     request: AuthenticationRequest,
     workingset: DebugAuthWorkingSet
@@ -2440,7 +2440,7 @@ object ComponentFactory:
           )
         )
       )
-      result <- _provider_login_result(response)
+      result <- _local_login_result(response)
     yield
       Some(result)
 
@@ -2505,7 +2505,7 @@ object ComponentFactory:
         _.headOption.map(_.email.value).getOrElse(identifier)
       }
 
-  private def _provider_login_result(
+  private def _local_login_result(
     response: OperationResponse
   )(using ctx: ExecutionContext): Consequence[AuthenticationResult] =
     response match
