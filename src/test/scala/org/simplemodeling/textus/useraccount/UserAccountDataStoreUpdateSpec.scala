@@ -775,6 +775,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     }
 
     "authenticate through authentication-provider local login and restore the same session id" in {
+      Given("an active account with local credentials and session-display preferences")
       val fixture = _fixture()
       val component = _component()
       given ExecutionContext = fixture.executionContext
@@ -782,23 +783,46 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       _seed_user_account(userid, "provider_owner", "provider-login@example.com", locale = Some("ja-JP"), timeZone = Some("Asia/Tokyo")).toOption.isDefined shouldBe true
       _seed_credential(userid, "provider_owner", "secret").toOption.isDefined shouldBe true
 
+      When("the authentication provider performs local login")
       val provider = component.authenticationProviders.head
       val login = provider.login(AuthenticationRequest(Map(
         "username" -> "provider-login@example.com",
         "password" -> "secret"
       )))
+
+      Then("the normalized result exposes a token-redacted access session linked to refresh state")
       login.toOption.flatten should not be empty
       val authenticated = login.toOption.flatten.get
       val sessionid = authenticated.session.flatMap(_.sessionId).getOrElse(fail("session id missing"))
+      val refreshsessionid = authenticated.session.flatMap(_.refreshSessionId).getOrElse(fail("refresh session id missing"))
       authenticated.attributes.get("accessToken") shouldBe empty
+      authenticated.attributes.get("refreshToken") shouldBe empty
       authenticated.attributes.get("locale") shouldBe Some("ja-JP")
       authenticated.attributes.get("timeZone") shouldBe Some("Asia/Tokyo")
+      authenticated.session.flatMap(_.tokenKind) shouldBe Some("access")
       authenticated.session.flatMap(_.attributes.get("locale")) shouldBe Some("ja-JP")
       authenticated.session.flatMap(_.attributes.get("timeZone")) shouldBe Some("Asia/Tokyo")
 
+      And("the persisted access and refresh sessions form one active pair for the account")
+      val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
+      val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+      val accesssession = accessrecords.find(_.getString("id").contains(sessionid)).getOrElse(fail("issued access session missing"))
+      accesssession.getString("userAccountId") shouldBe Some(userid.print)
+      accesssession.getString("refreshSessionId") shouldBe Some(refreshsessionid)
+      accesssession.getString("revokedAt") shouldBe empty
+
+      val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
+      val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+      val refreshsession = refreshrecords.find(_.getString("id").contains(refreshsessionid)).getOrElse(fail("issued refresh session missing"))
+      refreshsession.getString("userAccountId") shouldBe Some(userid.print)
+      refreshsession.getString("revokedAt") shouldBe empty
+
+      When("the provider restores the access session by its standard session identifier")
       val restored = provider.authenticate(AuthenticationRequest(Map(
         "x-textus-session" -> sessionid
       )))
+
+      Then("the restored result preserves the same linked session pair")
       restored.toOption.flatten should not be empty
       restored.toOption.flatten.get.principalId.value shouldBe userid.parts.entropy
       restored.toOption.flatten.get.principalId.value.length should be <= 64
@@ -806,6 +830,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       restored.toOption.flatten.get.attributes.get("locale") shouldBe Some("ja-JP")
       restored.toOption.flatten.get.attributes.get("timeZone") shouldBe Some("Asia/Tokyo")
       restored.toOption.flatten.get.session.flatMap(_.sessionId) shouldBe Some(sessionid)
+      restored.toOption.flatten.get.session.flatMap(_.refreshSessionId) shouldBe Some(refreshsessionid)
     }
 
     "seed debug account only when debug auth is enabled" in {

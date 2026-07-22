@@ -37,8 +37,11 @@
         - `GeneratedBoundaryProjectionSpec` asserts that `Credential` excludes federation-link fields
         - `ComponentFactory` now names the runtime path as authentication-provider local login rather than provider/federation login
     - TU-03c session-model reuse policy
-      - Status: OPEN
+      - Status: DONE
       - Target: reuse internal `AccessSession` / `RefreshSession` after successful provider authentication
+      - Evidence:
+        - `UserAccountDataStoreUpdateSpec` proves authentication-provider login returns an access session linked to an active refresh session for the same `UserAccount`
+        - the normalized authentication result exposes session identifiers but no raw access or refresh token
     - TU-03d CNCF integration responsibility split
       - Status: OPEN
       - Target: fix callback/input, verification, `SecurityContext` normalization, and chokepoint responsibility split
