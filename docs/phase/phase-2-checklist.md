@@ -50,9 +50,23 @@
     - `sbt --batch test`: 103 succeeded, 0 failed; focused datastore spec:
       54 succeeded, 0 failed; `git diff --check` passed.
 
-- [ ] FL-04 auth profile and provider selection
+- [x] FL-04 auth profile and provider selection
   - Target: select local/external methods and enabled providers from resolved
     system, subsystem, and component auth profiles
+  - Evidence:
+    - `AuthenticationProfile` is resolved through declared CNCF component
+      initialization parameters, using runtime configuration as the inherited
+      default and instance descriptor configuration as the component override.
+    - Defaults keep local password authentication enabled and federation
+      disabled. The profile controls local password, federation, provider
+      allow-list, and custom-provider allowance.
+    - A federation callback requires an explicit provider, profile permission,
+      and a matching registered `FederatedAuthenticationAdapter`; every other
+      case fails closed and cannot fall back to local authentication or another
+      provider.
+    - `UserAccountDataStoreUpdateSpec` proves local disablement, provider
+      allow-list rejection, missing-adapter rejection, and successful selected
+      adapter dispatch into the standard internal-session path.
 
 - [ ] FL-05 provider rollout and linking policy
   - Target: define first-provider rollout, explicit linking/auto-provisioning

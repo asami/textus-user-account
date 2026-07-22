@@ -65,6 +65,8 @@ object VerifiedFederatedIdentity:
  * deliberately outside this contract and is introduced by FL-04.
  */
 trait FederatedAuthenticationAdapter:
+  def provider: String
+
   def authenticate(
     request: AuthenticationRequest
   )(using ExecutionContext): Consequence[VerifiedFederatedIdentity]

@@ -18,6 +18,7 @@ import org.goldenport.record.Record
 import org.goldenport.protocol.{Property, Request}
 import org.goldenport.cncf.action.ActionCall
 import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentInit, EntityRuntimePlanProvider}
+import org.goldenport.cncf.config.ComponentParameterKey
 import org.goldenport.cncf.CncfVersion
 import org.goldenport.cncf.config.RuntimeConfig
 import org.goldenport.cncf.context.{Capability, ExecutionContext, Principal, PrincipalId, SecurityContext, SecurityLevel, SessionContext, SubjectKind}
@@ -80,6 +81,13 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     uow: org.goldenport.cncf.unitofwork.UnitOfWork
   ): Option[Consequence[Unit]] =
     None
+
+  override def initializationParameterDeclarations: Vector[ComponentParameterKey[?]] =
+    AuthenticationProfile.parameterDeclarations
+
+  /** Override in a component-specific factory to register verified adapters. */
+  def federatedAuthenticationAdapters: Vector[FederatedAuthenticationAdapter] =
+    Vector.empty
 
   override val aggregate: UserAccountComponent.AggregateServiceFactory =
     new UserAccountAggregateServiceFactory
@@ -146,15 +154,22 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
   override protected def create_Component(params: ComponentCreate): Component =
     new UserAccountComponent() {
       private val _debug_auth_working_set = new ComponentFactory.DebugAuthWorkingSet()
+      private var _authentication_profile = AuthenticationProfile()
 
       override protected def initialize_Component(params: ComponentInit): Unit =
+        _authentication_profile = AuthenticationProfile.resolve(params.initializationParameters).TAKE
         ComponentFactory._bootstrap_debug_auth(params, this, _debug_auth_working_set) match
           case Consequence.Success(_) => ()
           case m: Consequence.Failure[?] =>
             throw new IllegalArgumentException(m.conclusion.show)
 
       override def authenticationProviders: Vector[AuthenticationProvider] =
-        Vector(ComponentFactory._user_account_authentication_provider(this, _debug_auth_working_set))
+        Vector(ComponentFactory._user_account_authentication_provider(
+          this,
+          _debug_auth_working_set,
+          _authentication_profile,
+          ComponentFactory.this.federatedAuthenticationAdapters
+        ))
     }
 
   override val view = new UserAccountComponent.ViewServiceFactory() {
@@ -2222,13 +2237,44 @@ object ComponentFactory:
     bytes.map(b => f"${b & 0xff}%02x").mkString
 
   def userAccountAuthenticationProvider(component: Component): AuthenticationProvider =
-    new UserAccountAuthenticationProvider(component, new DebugAuthWorkingSet())
+    val profile = AuthenticationProfile
+      .resolve(component.initializationParameters)
+      .toOption
+      .getOrElse(AuthenticationProfile())
+    new UserAccountAuthenticationProvider(component, new DebugAuthWorkingSet(), profile)
 
   private def _user_account_authentication_provider(
     component: Component,
-    workingset: DebugAuthWorkingSet
+    workingset: DebugAuthWorkingSet,
+    profile: AuthenticationProfile,
+    adapters: Vector[FederatedAuthenticationAdapter]
   ): AuthenticationProvider =
-    new UserAccountAuthenticationProvider(component, workingset)
+    new UserAccountAuthenticationProvider(component, workingset, profile, adapters)
+
+  private def _federated_authenticate(
+    request: AuthenticationRequest,
+    profile: AuthenticationProfile,
+    adapters: Vector[FederatedAuthenticationAdapter]
+  )(using ctx: ExecutionContext): Consequence[Option[AuthenticationResult]] =
+    for
+      provider <- request.federationProvider
+        .map(Consequence.success)
+        .getOrElse(Consequence.securityAuthenticationRequired("Federated authentication requires an explicit provider."))
+      _ <- if (profile.federationEnabled)
+        Consequence.unit
+      else
+        Consequence.securityAuthenticationRequired("Federated authentication is disabled by the active auth profile.")
+      _ <- if (profile.permitsFederatedProvider(provider))
+        Consequence.unit
+      else
+        Consequence.securityAuthenticationRequired("The requested federated provider is not enabled by the active auth profile.")
+      adapter <- adapters.find(x => AuthenticationProfile.normalizeProvider(x.provider) == AuthenticationProfile.normalizeProvider(provider))
+        .map(Consequence.success)
+        .getOrElse(Consequence.securityAuthenticationRequired("The requested federated provider has no registered adapter."))
+      identity <- adapter.authenticate(request)
+      result <- authenticateFederatedIdentity(identity)
+    yield
+      Some(result)
 
   private def _issue_password_reset_token(
     userId: EntityId,
@@ -2305,7 +2351,9 @@ object ComponentFactory:
 
   private final class UserAccountAuthenticationProvider(
     component: Component,
-    workingset: DebugAuthWorkingSet
+    workingset: DebugAuthWorkingSet,
+    profile: AuthenticationProfile = AuthenticationProfile(),
+    adapters: Vector[FederatedAuthenticationAdapter] = Vector.empty
   ) extends AuthenticationProvider {
     val name: String = "textus-user-account"
 
@@ -2321,12 +2369,19 @@ object ComponentFactory:
               case None =>
                 request.refreshToken match
                   case Some(token) => authenticateRefreshToken(token).map(Some(_))
+                  case None if request.hasFederationCallbackMaterial =>
+                    _federated_authenticate(request, profile, adapters)
                   case None => _debug_auto_login_authenticate(workingset)
       }
 
     override def login(request: AuthenticationRequest)(using ctx: ExecutionContext): Consequence[Option[AuthenticationResult]] =
       _with_component_application_datastore(component) {
-        _local_login_via_authentication_provider(component, request, workingset)
+        if (request.hasFederationCallbackMaterial)
+          _federated_authenticate(request, profile, adapters)
+        else if (profile.localPasswordEnabled)
+          _local_login_via_authentication_provider(component, request, workingset)
+        else
+          Consequence.securityAuthenticationRequired("Local password authentication is disabled by the active auth profile.")
       }
 
     override def logout(request: AuthenticationRequest)(using ctx: ExecutionContext): Consequence[Option[SessionContext]] =

@@ -56,6 +56,22 @@ an authentication or state-conflict failure and SHALL NOT create an internal
 session. The base API SHALL NOT auto-provision a `UserAccount`, infer a link
 from email, or reactivate a revoked link.
 
+### FAUTH-03b: Auth Profile Selection
+
+`textus-user-account` SHALL resolve local-password and federation enablement
+through declared CNCF component initialization parameters. Runtime
+configuration supplies the inherited system/subsystem default; an instance
+descriptor MAY override it for that component.
+
+Local password authentication SHALL be enabled by default. Federation SHALL be
+disabled by default. A federation callback SHALL include an explicit provider
+identifier. The provider SHALL be both enabled by the resolved profile and
+registered as an adapter before verification is attempted.
+
+A disabled local method, disabled federation, profile-disallowed provider, or
+missing adapter SHALL fail closed. Federation input SHALL NOT fall back to local
+password authentication, another enabled provider, or privilege fallback.
+
 ### FAUTH-04: Canonical Session Issuance
 
 A successful human authentication SHALL issue the ordinary linked internal

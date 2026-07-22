@@ -107,4 +107,25 @@ governed by the system/subsystem/component auth profile and resolved security
 wiring, not by provider-specific public operation names such as
 `loginWithGoogle`. The current generic API is adapter-facing; it is not a CML
 public operation and therefore cannot be called with an unverified provider
-subject. Auth-profile adapter selection is subsequent work.
+subject. Provider-specific protocol implementation remains subsequent work.
+
+## Auth Profile Resolution
+
+`textus-user-account` resolves its auth profile through the established CNCF
+component-initialization parameter path. Runtime configuration supplies the
+system/subsystem default and a component instance descriptor may override it;
+there is no parallel profile inheritance mechanism.
+
+The current profile keys are:
+
+- `textus.user-account.auth.local-password.enabled` (default `true`)
+- `textus.user-account.auth.federation.enabled` (default `false`)
+- `textus.user-account.auth.federation.providers` (comma-separated provider
+  identifiers; empty by default)
+- `textus.user-account.auth.federation.custom-providers.enabled` (default
+  `false`)
+
+A federation callback must name its provider explicitly. It is dispatched only
+when federation is enabled, the provider is enabled by the resolved profile,
+and an adapter for that provider is registered. Any other state fails closed;
+it does not fall back to local password authentication or another adapter.

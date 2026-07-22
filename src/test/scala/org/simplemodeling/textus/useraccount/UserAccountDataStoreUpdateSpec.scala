@@ -139,6 +139,92 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       _stored_records(RefreshSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
     }
 
+    "enforce the resolved auth profile before local or federated authentication" in {
+      val fixture = _fixture()
+      given ExecutionContext = fixture.executionContext
+
+      When("local password authentication is disabled")
+      val localDisabled = _component(_auth_profile_configuration(
+        localPasswordEnabled = false,
+        federationEnabled = false,
+        providers = ""
+      )).authenticationProviders.head.login(
+        AuthenticationRequest(Map("email" -> "profile@example.com", "password" -> "secret"))
+      )
+
+      Then("a password request is rejected before credential lookup")
+      localDisabled.toOption shouldBe empty
+      localDisabled.toString.toLowerCase(java.util.Locale.ROOT) should include("local password authentication is disabled")
+
+      When("a federation provider is outside the enabled profile")
+      val providerDisabled = _component(_auth_profile_configuration(
+        localPasswordEnabled = true,
+        federationEnabled = true,
+        providers = "github"
+      )).authenticationProviders.head.authenticate(
+        AuthenticationRequest(Map(
+          "federation.provider" -> "google",
+          "federation.assertion" -> "provider-proof"
+        ))
+      )
+
+      Then("the callback is rejected without adapter invocation")
+      providerDisabled.toOption shouldBe empty
+      providerDisabled.toString.toLowerCase(java.util.Locale.ROOT) should include("not enabled")
+
+      When("a profile-enabled provider has no registered adapter")
+      val adapterMissing = _component(_auth_profile_configuration(
+        localPasswordEnabled = true,
+        federationEnabled = true,
+        providers = "google"
+      )).authenticationProviders.head.authenticate(
+        AuthenticationRequest(Map(
+          "federation.provider" -> "google",
+          "federation.assertion" -> "provider-proof"
+        ))
+      )
+
+      Then("the callback fails closed rather than falling back to another method")
+      adapterMissing.toOption shouldBe empty
+      adapterMissing.toString.toLowerCase(java.util.Locale.ROOT) should include("no registered adapter")
+
+      When("a profile-enabled provider has a registered verified-identity adapter")
+      val userid = _user_account_id("profile_adapter")
+      val identity = VerifiedFederatedIdentity.create("google", "profile-adapter-subject").toOption.get
+      _seed_user_account(userid, "profile_adapter_owner", "profile-adapter@example.com").toOption.isDefined shouldBe true
+      ComponentFactory.linkFederatedIdentity(userid, identity).toOption.isDefined shouldBe true
+      var adapterInvoked = false
+      val component = _component(
+        new ComponentFactory {
+          override def federatedAuthenticationAdapters: Vector[FederatedAuthenticationAdapter] = Vector(
+            new FederatedAuthenticationAdapter {
+              val provider: String = "google"
+              def authenticate(request: AuthenticationRequest)(using ExecutionContext) = {
+                adapterInvoked = true
+                org.goldenport.Consequence.success(identity)
+              }
+            }
+          )
+        },
+        _auth_profile_configuration(
+          localPasswordEnabled = false,
+          federationEnabled = true,
+          providers = "google"
+        )
+      )
+      val adapterSelected = component.authenticationProviders.head.authenticate(
+        AuthenticationRequest(Map(
+          "federation.provider" -> "google",
+          "federation.assertion" -> "provider-proof"
+        ))
+      )
+
+      Then("only that adapter produces the standard internal authentication result")
+      adapterInvoked shouldBe true
+      adapterSelected.toOption.flatten.map(_.attributes.get("federationProvider")) shouldBe Some(Some("google"))
+      _stored_records(AccessSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+    }
+
     "persist direct datastore updates executed through ActionEngine" in {
       val fixture = _fixture()
       given ExecutionContext = fixture.executionContext
@@ -2197,6 +2283,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
   }
 
   private def _component(configuration: Configuration): Component = {
+    _component(new ComponentFactory(), configuration)
+  }
+
+  private def _component(factory: ComponentFactory, configuration: Configuration): Component = {
     val subsystem = org.goldenport.cncf.subsystem.Subsystem(
       name = "textus-user-account-datastore-probe",
       configuration = ResolvedConfiguration(configuration, ConfigurationTrace.empty),
@@ -2207,7 +2297,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       subsystem = subsystem,
       origin = ComponentOrigin.Builtin
     )
-    val component = GeneratedDomainComponentLoader.create(params).head
+    val component = factory.createPrimary(params)
     val notificationstub = MessageDeliveryStubComponent.Factory.create(ComponentCreate(subsystem = subsystem, origin = ComponentOrigin.Builtin)).participants.head
     subsystem.add(Vector(notificationstub, component))
     subsystem.components.find(_.name == component.name).getOrElse(component)
@@ -2233,6 +2323,17 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       "textus.debug.auth.account.email" -> ConfigurationValue.StringValue(email),
       "textus.debug.auth.account.password" -> ConfigurationValue.StringValue(password),
       "textus.debug.auth.account.status" -> ConfigurationValue.StringValue("registered")
+    ))
+
+  private def _auth_profile_configuration(
+    localPasswordEnabled: Boolean,
+    federationEnabled: Boolean,
+    providers: String
+  ): Configuration =
+    Configuration(Map(
+      "textus.user-account.auth.local-password.enabled" -> ConfigurationValue.StringValue(localPasswordEnabled.toString),
+      "textus.user-account.auth.federation.enabled" -> ConfigurationValue.StringValue(federationEnabled.toString),
+      "textus.user-account.auth.federation.providers" -> ConfigurationValue.StringValue(providers)
     ))
 
   private def _debug_auth_nested_configuration(
