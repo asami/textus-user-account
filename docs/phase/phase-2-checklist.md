@@ -9,7 +9,7 @@
     - `UserAccountDataStoreUpdateSpec` proves authentication-provider login
       returns a token-redacted linked `AccessSession` / `RefreshSession` pair
 
-- [ ] FL-02 CNCF integration route
+- [x] FL-02 CNCF integration route
   - Target: implement transport input handoff, subject-specific resolver
     selection, `SecurityContext` normalization, and `ActionCall` /
     `UnitOfWork` chokepoint propagation
@@ -17,6 +17,16 @@
   - Authority:
     - `docs/design/external-federation-security-integration.md`
     - `docs/spec/external-federation-authentication.md`
+  - Evidence:
+    - CNCF commit `343e31e1` adds provider-neutral federation callback accessors
+      and rejects unresolved callback material before privilege fallback.
+    - `AuthenticationResult` redacts token, assertion, credential, secret, and
+      provider callback-state attributes before `SecurityContext` construction.
+    - `IngressSecurityResolverSpec` proves normalized principal/session
+      propagation into `UnitOfWork`, callback-secret exclusion, and rejection
+      of unmatched assertion, authorization-code, and callback-state input.
+    - `sbt --batch test` in `cloud-native-component-framework`: 2,260 succeeded,
+      0 failed; `git diff --check` passed for the committed slice.
 
 - [ ] FL-03 federated identity and generic authentication API
   - Target: define and implement the dedicated identity-link model and

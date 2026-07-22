@@ -32,9 +32,9 @@ Stage Status:
 ## Commit Boundary
 
 The Phase 2 planning baseline is committed independently in
-`textus-user-account`. Uncommitted work in
-`cloud-native-component-framework` remains a separate work boundary until its
-owner explicitly includes it in an FL-02 implementation slice.
+`textus-user-account`. FL-02 CNCF integration is committed independently as
+`cloud-native-component-framework` commit `343e31e1`; unrelated CNCF dirty
+work remains outside this phase boundary.
 
 ## Checklist
 
