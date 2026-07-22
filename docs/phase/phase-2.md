@@ -9,7 +9,7 @@ observability route.
 ## Stage: Federated Login
 
 Stage Status:
-- Current status: IN_PROGRESS
+- Current status: COMPLETE
 - Owner: textus-user-account
 - Update rule: Update `phase-2-checklist.md` with verified evidence before
   changing this status.

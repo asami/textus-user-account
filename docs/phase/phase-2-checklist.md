@@ -84,7 +84,18 @@
       component only through the normalized CNCF `AuthenticationResult`
       contract, preserving framework chokepoints.
 
-- [ ] FL-06 end-to-end verification and deployment documentation
+- [x] FL-06 end-to-end verification and deployment documentation
   - Target: prove success and rejection paths, token redaction, normalized
     `SecurityContext`, both security chokepoints, and descriptor-derived
     deployment documentation
+  - Evidence:
+    - `docs/deployment/federated-login.md` records the descriptor wiring,
+      component auth-profile parameters, adapter-secret boundary, and runtime
+      verification matrix.
+    - `UserAccountDataStoreUpdateSpec` proves profile enforcement, selected
+      adapter dispatch, explicit-link resolution, canonical session issuance,
+      token-redacted results, and rejection without additional sessions.
+    - FL-02 CNCF evidence in this ledger proves callback transport handoff,
+      secret redaction, `SecurityContext` normalization, and authorization /
+      observability at `ActionCall` and `UnitOfWork`.
+    - `sbt --batch test`: 104 succeeded, 0 failed; `git diff --check` passed.
