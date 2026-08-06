@@ -32,7 +32,7 @@ import org.simplemodeling.textus.useraccount.datatype.{UserAccountLoginName, Use
 /*
  * @since   Apr.  6, 2026
  *  version Apr. 25, 2026
- * @version Jul. 21, 2026
+ * @version Aug.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -47,7 +47,8 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
     )
 
   "ComponentFactory status policy" should {
-    "expose the CML status vocabulary, operation types, and transition topology" in {
+    "expose the generated status contract" which {
+      "expose the CML status vocabulary, operation types, and transition topology" in {
       Given("the account status powertype and state machine generated from CML")
       val component = new UserAccountComponent()
 
@@ -85,84 +86,169 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
       )
       updatestatus.datatype shouldBe "UserAccountStatus"
       liststatus.datatype shouldBe "UserAccountStatus"
-    }
-
-    "parse declared states" in {
-      ComponentFactory.parseStatus("provisional").toOption shouldBe Some(UserAccountStatus.provisional)
-      ComponentFactory.parseStatus("registered").toOption shouldBe Some(UserAccountStatus.registered)
-      ComponentFactory.parseStatus("formal").toOption shouldBe Some(UserAccountStatus.formal)
-      ComponentFactory.parseStatus("suspended").toOption shouldBe Some(UserAccountStatus.suspended)
-    }
-
-    "decode datastore db values" in {
-      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read(0) shouldBe Some(UserAccountStatus.provisional)
-      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read(1) shouldBe Some(UserAccountStatus.registered)
-      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read("2") shouldBe Some(UserAccountStatus.formal)
-      summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read(3L) shouldBe Some(UserAccountStatus.suspended)
-    }
-
-    "reject unknown states" in {
-      ComponentFactory.parseStatus("active").toOption.isDefined shouldBe false
-      ComponentFactory.parseStatus("deleted").toOption.isDefined shouldBe false
-    }
-
-    "allow only declared lifecycle transitions" in {
-      ComponentFactory.requireTransition(UserAccountStatus.provisional, UserAccountStatus.formal).toOption.isDefined shouldBe true
-      ComponentFactory.requireTransition(UserAccountStatus.provisional, UserAccountStatus.suspended).toOption.isDefined shouldBe true
-      ComponentFactory.requireTransition(UserAccountStatus.suspended, UserAccountStatus.registered).toOption.isDefined shouldBe true
-
-      ComponentFactory.requireTransition(UserAccountStatus.registered, UserAccountStatus.formal).toOption.isDefined shouldBe false
-      ComponentFactory.requireTransition(UserAccountStatus.formal, UserAccountStatus.registered).toOption.isDefined shouldBe false
-      ComponentFactory.requireTransition(UserAccountStatus.suspended, UserAccountStatus.formal).toOption.isDefined shouldBe false
-    }
-
-    "allow authentication only for loginable states" in {
-      ComponentFactory.requireAuthenticatable(UserAccountStatus.registered).toOption.isDefined shouldBe true
-      ComponentFactory.requireAuthenticatable(UserAccountStatus.formal).toOption.isDefined shouldBe true
-
-      ComponentFactory.requireAuthenticatable(UserAccountStatus.provisional).toOption.isDefined shouldBe false
-      ComponentFactory.requireAuthenticatable(UserAccountStatus.suspended).toOption.isDefined shouldBe false
-    }
-
-    "map account status into common activation status" in {
-      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.provisional) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Inactive
-      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.registered) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Active
-      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.formal) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Active
-      ComponentFactory.activationStatusForUserAccountStatus(UserAccountStatus.suspended) shouldBe org.simplemodeling.model.statemachine.ActivationStatus.Deactivated
-    }
-
-    "require a non-empty promotion proof token" in {
-      ComponentFactory.requirePromotionProofToken("verified-email").toOption.isDefined shouldBe true
-      ComponentFactory.requirePromotionProofToken("").toOption.isDefined shouldBe false
-      ComponentFactory.requirePromotionProofToken("   ").toOption.isDefined shouldBe false
-    }
-
-    "require management privilege for management operations" in {
-      {
-        given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.User)
-        ComponentFactory.require_management_privilege.toOption.isDefined shouldBe false
-      }
-
-      {
-        given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
-        ComponentFactory.require_management_privilege.toOption.isDefined shouldBe true
       }
     }
 
-    "use manager-only entity authorization for management operations" in {
-      {
-        given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.User)
-        ComponentFactory.authorizeUserAccountEntityOperation("listUserAccounts", org.goldenport.record.Record(), "UserAccount").toOption.isDefined shouldBe false
+    "parse and validate account status values" which {
+      "parse declared states" in {
+        Given("the names of all declared account states")
+        val names = Vector("provisional", "registered", "formal", "suspended")
+
+        When("each declared state name is parsed")
+        val parsed = names.map(ComponentFactory.parseStatus(_).toOption)
+
+        Then("each name resolves to its corresponding status")
+        parsed shouldBe Vector(
+          Some(UserAccountStatus.provisional),
+          Some(UserAccountStatus.registered),
+          Some(UserAccountStatus.formal),
+          Some(UserAccountStatus.suspended)
+        )
       }
 
-      {
-        given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
-        ComponentFactory.authorizeUserAccountEntityOperation("listUserAccounts", org.goldenport.record.Record(), "UserAccount").toOption.isDefined shouldBe true
+      "decode datastore db values" in {
+        Given("the datastore values for each declared account state")
+        val values = Vector[Any](0, 1, "2", 3L)
+
+        When("each datastore value is decoded")
+        val decoded = values.map(summon[org.goldenport.convert.ValueReader[UserAccountStatus]].read)
+
+        Then("the decoded values preserve the declared state order")
+        decoded shouldBe Vector(
+          Some(UserAccountStatus.provisional),
+          Some(UserAccountStatus.registered),
+          Some(UserAccountStatus.formal),
+          Some(UserAccountStatus.suspended)
+        )
+      }
+
+      "reject unknown states" in {
+        Given("status names outside the declared vocabulary")
+        val names = Vector("active", "deleted")
+
+        When("each unknown name is parsed")
+        val parsed = names.map(ComponentFactory.parseStatus(_).toOption.isDefined)
+
+        Then("none of the unknown names resolves to a status")
+        parsed shouldBe Vector(false, false)
       }
     }
 
-    "carry pagination controls into list query directives" in {
-      val condition = org.simplemodeling.textus.useraccount.entity.query.UserAccount(
+    "enforce account lifecycle rules" which {
+      "allow only declared lifecycle transitions" in {
+        Given("declared and undeclared source/target state pairs")
+        val declared = Vector(
+          UserAccountStatus.provisional -> UserAccountStatus.formal,
+          UserAccountStatus.provisional -> UserAccountStatus.suspended,
+          UserAccountStatus.suspended -> UserAccountStatus.registered
+        )
+        val undeclared = Vector(
+          UserAccountStatus.registered -> UserAccountStatus.formal,
+          UserAccountStatus.formal -> UserAccountStatus.registered,
+          UserAccountStatus.suspended -> UserAccountStatus.formal
+        )
+
+        When("each state pair is checked against the lifecycle policy")
+        val declaredresults = declared.map { case (from, to) =>
+          ComponentFactory.requireTransition(from, to).toOption.isDefined
+        }
+        val undeclaredresults = undeclared.map { case (from, to) =>
+          ComponentFactory.requireTransition(from, to).toOption.isDefined
+        }
+
+        Then("declared transitions are accepted and undeclared transitions are rejected")
+        declaredresults shouldBe Vector(true, true, true)
+        undeclaredresults shouldBe Vector(false, false, false)
+      }
+
+      "allow authentication only for loginable states" in {
+        Given("the four account lifecycle states")
+        val states = Vector(
+          UserAccountStatus.registered,
+          UserAccountStatus.formal,
+          UserAccountStatus.provisional,
+          UserAccountStatus.suspended
+        )
+
+        When("each state is checked for authentication eligibility")
+        val loginable = states.map(ComponentFactory.requireAuthenticatable(_).toOption.isDefined)
+
+        Then("only registered and formal states are loginable")
+        loginable shouldBe Vector(true, true, false, false)
+      }
+
+      "map account status into common activation status" in {
+        Given("each account lifecycle status")
+        val states = Vector(
+          UserAccountStatus.provisional,
+          UserAccountStatus.registered,
+          UserAccountStatus.formal,
+          UserAccountStatus.suspended
+        )
+
+        When("each account status is mapped to activation status")
+        val activationstatuses = states.map(ComponentFactory.activationStatusForUserAccountStatus)
+
+        Then("the common activation vocabulary reflects lifecycle semantics")
+        activationstatuses shouldBe Vector(
+          org.simplemodeling.model.statemachine.ActivationStatus.Inactive,
+          org.simplemodeling.model.statemachine.ActivationStatus.Active,
+          org.simplemodeling.model.statemachine.ActivationStatus.Active,
+          org.simplemodeling.model.statemachine.ActivationStatus.Deactivated
+        )
+      }
+
+      "require a non-empty promotion proof token" in {
+        Given("a meaningful token and blank token candidates")
+        val tokens = Vector("verified-email", "", "   ")
+
+        When("each promotion token is validated")
+        val accepted = tokens.map(ComponentFactory.requirePromotionProofToken(_).toOption.isDefined)
+
+        Then("only the meaningful token is accepted")
+        accepted shouldBe Vector(true, false, false)
+      }
+    }
+
+    "authorize management operations" which {
+      "require management privilege for management operations" in {
+        Given("user and application-content-manager execution contexts")
+        val usercontext = ExecutionContext.test(SecurityContext.Privilege.User)
+        val managercontext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
+
+        When("the management privilege is checked in each context")
+        val userallowed = ComponentFactory.requireManagementPrivilege(using usercontext).toOption.isDefined
+        val managerallowed = ComponentFactory.requireManagementPrivilege(using managercontext).toOption.isDefined
+
+        Then("only the manager context is accepted")
+        userallowed shouldBe false
+        managerallowed shouldBe true
+      }
+
+      "use manager-only entity authorization for management operations" in {
+        Given("user and application-content-manager execution contexts")
+        val usercontext = ExecutionContext.test(SecurityContext.Privilege.User)
+        val managercontext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
+        val request = org.goldenport.record.Record()
+
+        When("the list operation is authorized in each context")
+        val userallowed = ComponentFactory.authorizeUserAccountEntityOperation(
+          "listUserAccounts", request, "UserAccount"
+        )(using usercontext).toOption.isDefined
+        val managerallowed = ComponentFactory.authorizeUserAccountEntityOperation(
+          "listUserAccounts", request, "UserAccount"
+        )(using managercontext).toOption.isDefined
+
+        Then("only the manager context is accepted")
+        userallowed shouldBe false
+        managerallowed shouldBe true
+      }
+    }
+
+    "build list-query and account validation directives" which {
+      "carry pagination controls into list query directives" in {
+        Given("a user-account query condition and pagination controls")
+        val condition = org.simplemodeling.textus.useraccount.entity.query.UserAccount(
         id = Condition.any[EntityId],
         name = Condition.any[Name],
         title = Condition.any[I18nTitle],
@@ -179,298 +265,401 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
         suspendedBy = Condition.any[UserAccountSuspendedBy],
         suspensionReason = Condition.any[UserAccountSuspensionReason],
         status = Condition.any[UserAccountStatus]
-      )
-      val query = Query.plan(
-        condition,
-        limit = Some(10),
-        offset = Some(20)
-      )
-      Query.offsetOf(query) shouldBe Some(20)
-      Query.limitOf(query) shouldBe Some(10)
-    }
-
-    "reject duplicate account emails" in {
-      val duplicated = Vector(null.asInstanceOf[org.simplemodeling.textus.useraccount.entity.UserAccount])
-      ComponentFactory.requireEmailAvailable("alice@example.com", Vector.empty).toOption.isDefined shouldBe true
-      ComponentFactory.requireEmailAvailable("alice@example.com", duplicated).toOption.isDefined shouldBe false
-    }
-
-    "resolve current user id from the active working set" in {
-      given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.User)
-      ComponentFactory.currentLoggedInUserId().toOption.isDefined shouldBe false
-    }
-
-    "expose target entity metadata for changePassword" in {
-      val entityName = UserAccountComponent().operationDefinitions.find(_.name == "changePassword").flatMap(_.entityName)
-      entityName shouldBe Some("UserAccount")
-    }
-
-    "expose target entity metadata for getMyAccount" in {
-      val entityName = UserAccountComponent().operationDefinitions.find(_.name == "getMyAccount").flatMap(_.entityName)
-      entityName shouldBe Some("UserAccount")
-    }
-
-    "expose target entity metadata for management operations via service default" in {
-      val operationDefinitions = UserAccountComponent().operationDefinitions
-      operationDefinitions.find(_.name == "updateUserStatus").flatMap(_.entityName) shouldBe Some("UserAccount")
-      operationDefinitions.find(_.name == "deleteUserAccount").flatMap(_.entityName) shouldBe Some("UserAccount")
-      operationDefinitions.find(_.name == "listUserAccounts").flatMap(_.entityName) shouldBe Some("UserAccount")
-    }
-
-    "expose aggregate and view definitions for user account profile composition" in {
-      val component = UserAccountComponent()
-      val userAccountAggregate = component.aggregateDefinitions.find(_.name == "user_account").getOrElse(fail("user_account aggregate missing"))
-      userAccountAggregate.members.exists(_.name == "user_profile") shouldBe true
-      component.aggregateDefinitions.exists(_.name == "user_profile") shouldBe true
-      component.viewDefinitions.exists(_.name == "user_profile") shouldBe true
-    }
-
-    "expose default access metadata for management operations via service policy" in {
-      val operationDefinitions = UserAccountComponent().operationDefinitions
-      operationDefinitions.find(_.name == "listUserAccounts").flatMap(_.access.map(_.policy)) shouldBe Some("manager_only")
-      operationDefinitions.find(_.name == "updateUserStatus").flatMap(_.access.map(_.policy)) shouldBe Some("manager_only")
-    }
-
-    "expose authentication access metadata for user self-service operations" in {
-      val operationDefinitions = UserAccountComponent().operationDefinitions
-      operationDefinitions.find(_.name == "provisionalRegistration").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
-      operationDefinitions.find(_.name == "register").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
-      operationDefinitions.find(_.name == "login").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
-      operationDefinitions.find(_.name == "refreshAccessToken").flatMap(_.access.map(_.policy)) shouldBe Some("public")
-      operationDefinitions.find(_.name == "logout").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
-      operationDefinitions.find(_.name == "logoutAll").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
-      operationDefinitions.find(_.name == "changePassword").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
-      operationDefinitions.find(_.name == "verifyMyEmail").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
-      operationDefinitions.find(_.name == "verifyMyPhone").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
-      operationDefinitions.find(_.name == "getMyAccount").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
-    }
-
-    "keep refreshAccessToken public while token-family safety is enforced by runtime session checks" in {
-      val refresh = UserAccountComponent().operationDefinitions.find(_.name == "refreshAccessToken").getOrElse(fail("refreshAccessToken metadata missing"))
-      refresh.access.map(_.policy) shouldBe Some("public")
-      refresh.entityName shouldBe None
-    }
-
-    "enforce anonymous-only authorization during direct action execution" in {
-      val component = _component()
-      val fixture = _runtime_fixture()
-      val anonymousCtx = _execution_context(
-        fixture,
-        _security_context("anonymous", SecurityContext.Privilege.User, withAccessToken = false, extraAttributes = Map("anonymous" -> "true"))
-      )
-      val authenticatedCtx = _execution_context(
-        fixture,
-        _security_context("plain_user_principal", SecurityContext.Privilege.User)
-      )
-
-      _execute(
-        component,
-        anonymousCtx,
-        _dummy_action(
-          "User",
-          "register",
-          "email" -> "anon@example.com",
-          "password" -> "secret"
         )
-      ).toOption.isDefined shouldBe true
 
-      _execute(
-        component,
-        authenticatedCtx,
-        _dummy_action(
-          "User",
-          "register",
-          "email" -> "auth@example.com",
-          "password" -> "secret"
+        When("the query plan is built")
+        val query = Query.plan(
+          condition,
+          limit = Some(10),
+          offset = Some(20)
         )
-      ).toOption.isDefined shouldBe false
+
+        Then("the query retains both pagination controls")
+        Query.offsetOf(query) shouldBe Some(20)
+        Query.limitOf(query) shouldBe Some(10)
+      }
+
+      "reject duplicate account emails" in {
+        Given("an empty account collection and a collection containing a duplicate")
+        val duplicated = Vector(null.asInstanceOf[org.simplemodeling.textus.useraccount.entity.UserAccount])
+
+        When("email availability is checked against both collections")
+        val available = ComponentFactory.requireEmailAvailable("alice@example.com", Vector.empty).toOption.isDefined
+        val duplicatedavailable = ComponentFactory.requireEmailAvailable("alice@example.com", duplicated).toOption.isDefined
+
+        Then("the empty collection accepts the email and the duplicate is rejected")
+        available shouldBe true
+        duplicatedavailable shouldBe false
+      }
+
+      "resolve current user id from the active working set" in {
+        Given("a user execution context without a logged-in working-set entry")
+        given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.User)
+
+        When("the current logged-in user id is resolved")
+        val currentuserid = ComponentFactory.currentLoggedInUserId()
+
+        Then("no current user id is reported")
+        currentuserid.toOption.isDefined shouldBe false
+      }
     }
 
-    "enforce owner-or-manager authorization for logout during direct action execution" in {
-      val component = _component()
-      val fixture = _runtime_fixture()
-      val userId = EntityId("test", "logout", UserAccountQuery.collectionId)
-      val managerCtx = _execution_context(
-        fixture,
-        _security_context("manager_principal", SecurityContext.Privilege.ApplicationContentManager)
-      )
-      val anonymousCtx = _execution_context(
-        fixture,
-        _security_context("anonymous", SecurityContext.Privilege.User, withAccessToken = false, extraAttributes = Map("anonymous" -> "true"))
-      )
-      given ExecutionContext = managerCtx
-      _seed_user_account(userId, "logout_principal", "logout@example.com").toOption.isDefined shouldBe true
-      ComponentFactory.addLoggedInUserForTest(userId)(using managerCtx).toOption.isDefined shouldBe true
+    "expose operation and aggregate metadata" which {
+      "expose target entity metadata for changePassword" in {
+        Given("the generated changePassword operation definition")
+        When("the target entity metadata is read")
+        val entityname = UserAccountComponent().operationDefinitions.find(_.name == "changePassword").flatMap(_.entityName)
 
-      _execute(
-        component,
-        managerCtx,
-        _dummy_action("User", "logout", "userAccountId" -> userId.print)
-      ).toOption.isDefined shouldBe true
+        Then("the operation targets the UserAccount entity")
+        entityname shouldBe Some("UserAccount")
+      }
 
-      _execute(
-        component,
-        anonymousCtx,
-        _dummy_action("User", "logout", "userAccountId" -> userId.print)
-      ).toOption.isDefined shouldBe false
+      "expose target entity metadata for getMyAccount" in {
+        Given("the generated getMyAccount operation definition")
+        When("the target entity metadata is read")
+        val entityname = UserAccountComponent().operationDefinitions.find(_.name == "getMyAccount").flatMap(_.entityName)
+
+        Then("the operation targets the UserAccount entity")
+        entityname shouldBe Some("UserAccount")
+      }
+
+      "expose target entity metadata for management operations via service default" in {
+        Given("the generated management operation definitions")
+        When("the target entity metadata is read")
+        val operationdefinitions = UserAccountComponent().operationDefinitions
+
+        Then("each management operation targets the UserAccount entity")
+        operationdefinitions.find(_.name == "updateUserStatus").flatMap(_.entityName) shouldBe Some("UserAccount")
+        operationdefinitions.find(_.name == "deleteUserAccount").flatMap(_.entityName) shouldBe Some("UserAccount")
+        operationdefinitions.find(_.name == "listUserAccounts").flatMap(_.entityName) shouldBe Some("UserAccount")
+      }
+
+      "expose aggregate and view definitions for user account profile composition" in {
+        Given("the generated user-account component definitions")
+        When("aggregate and view definitions are inspected")
+        val component = UserAccountComponent()
+        val useraccountaggregate = component.aggregateDefinitions.find(_.name == "user_account").getOrElse(fail("user_account aggregate missing"))
+
+        Then("the profile aggregate and view are present")
+        useraccountaggregate.members.exists(_.name == "user_profile") shouldBe true
+        component.aggregateDefinitions.exists(_.name == "user_profile") shouldBe true
+        component.viewDefinitions.exists(_.name == "user_profile") shouldBe true
+      }
+
+      "expose default access metadata for management operations via service policy" in {
+        Given("the generated management operation definitions")
+        When("the service access policies are read")
+        val operationdefinitions = UserAccountComponent().operationDefinitions
+
+        Then("management operations require the manager-only policy")
+        operationdefinitions.find(_.name == "listUserAccounts").flatMap(_.access.map(_.policy)) shouldBe Some("manager_only")
+        operationdefinitions.find(_.name == "updateUserStatus").flatMap(_.access.map(_.policy)) shouldBe Some("manager_only")
+      }
+
+      "expose authentication access metadata for user self-service operations" in {
+        Given("the generated user self-service operation definitions")
+        When("the service access policies are read")
+        val operationdefinitions = UserAccountComponent().operationDefinitions
+
+        Then("each operation exposes its declared access policy")
+        operationdefinitions.find(_.name == "provisionalRegistration").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
+        operationdefinitions.find(_.name == "register").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
+        operationdefinitions.find(_.name == "login").flatMap(_.access.map(_.policy)) shouldBe Some("anonymous_only")
+        operationdefinitions.find(_.name == "refreshAccessToken").flatMap(_.access.map(_.policy)) shouldBe Some("public")
+        operationdefinitions.find(_.name == "logout").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
+        operationdefinitions.find(_.name == "logoutAll").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
+        operationdefinitions.find(_.name == "changePassword").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
+        operationdefinitions.find(_.name == "verifyMyEmail").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
+        operationdefinitions.find(_.name == "verifyMyPhone").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
+        operationdefinitions.find(_.name == "getMyAccount").flatMap(_.access.map(_.policy)) shouldBe Some("owner_or_manager")
+      }
+
+      "keep refreshAccessToken public while token-family safety is enforced by runtime session checks" in {
+        Given("the generated refreshAccessToken operation definition")
+        When("its access policy and target entity are read")
+        val refresh = UserAccountComponent().operationDefinitions.find(_.name == "refreshAccessToken").getOrElse(fail("refreshAccessToken metadata missing"))
+
+        Then("refreshAccessToken is public and does not target an entity")
+        refresh.access.map(_.policy) shouldBe Some("public")
+        refresh.entityName shouldBe None
+      }
     }
 
-    "enforce owner-or-manager authorization for logoutAll during direct action execution" in {
-      val component = _component()
-      val fixture = _runtime_fixture()
-      val userId = EntityId("test", "logout_all", UserAccountQuery.collectionId)
-      val managerCtx = _execution_context(
-        fixture,
-        _security_context("manager_principal", SecurityContext.Privilege.ApplicationContentManager)
-      )
-      val anonymousCtx = _execution_context(
-        fixture,
-        _security_context("anonymous", SecurityContext.Privilege.User, withAccessToken = false, extraAttributes = Map("anonymous" -> "true"))
-      )
-      given ExecutionContext = managerCtx
-      _seed_user_account(userId, "logout_all_principal", "logout-all@example.com").toOption.isDefined shouldBe true
+    "authorize direct action execution" which {
+      "enforce anonymous-only authorization during direct action execution" in {
+        Given("a component with anonymous and authenticated execution contexts")
+        val component = _component()
+        val fixture = _runtime_fixture()
+        val anonymousctx = _execution_context(
+          fixture,
+          _security_context("anonymous", SecurityContext.Privilege.User, withaccesstoken = false, extraattributes = Map("anonymous" -> "true"))
+        )
+        val authenticatedctx = _execution_context(
+          fixture,
+          _security_context("plain_user_principal", SecurityContext.Privilege.User)
+        )
 
-      _execute(
-        component,
-        managerCtx,
-        _dummy_action("User", "logoutAll", "userAccountId" -> userId.print)
-      ).toOption.isDefined shouldBe true
+        When("the register action is executed from both contexts")
+        val anonymousresult = _execute(
+          component,
+          anonymousctx,
+          _dummy_action(
+            "User",
+            "register",
+            "email" -> "anon@example.com",
+            "password" -> "secret"
+          )
+        ).toOption.isDefined
 
-      _execute(
-        component,
-        anonymousCtx,
-        _dummy_action("User", "logoutAll", "userAccountId" -> userId.print)
-      ).toOption.isDefined shouldBe false
-    }
+        val authenticatedresult = _execute(
+          component,
+          authenticatedctx,
+          _dummy_action(
+            "User",
+            "register",
+            "email" -> "auth@example.com",
+            "password" -> "secret"
+          )
+        ).toOption.isDefined
 
-    "enforce owner-or-manager authorization during direct action execution" in {
-      val component = _component()
-      val fixture = _runtime_fixture()
-      val userId = EntityId("test", s"owner_${System.nanoTime}", UserAccountQuery.collectionId)
-      val ownerCtx = _execution_context(fixture, _security_context(userId.print, SecurityContext.Privilege.User))
-      val otherCtx = _execution_context(fixture, _security_context("other_principal", SecurityContext.Privilege.User))
-      given ExecutionContext = ownerCtx
-      _seed_user_account(userId, "owner_principal", "owner@example.com").toOption.isDefined shouldBe true
-      ComponentFactory.authorizeUserAccountEntityOperation(
-        "changePassword",
-        org.goldenport.record.Record.dataAuto("userAccountId" -> userId.print),
-        "UserAccount"
-      ).toOption.isDefined shouldBe true
+        Then("only the anonymous context is authorized")
+        anonymousresult shouldBe true
+        authenticatedresult shouldBe false
+      }
 
-      _execute(
-        component,
-        ownerCtx,
-        _dummy_action(
-          "User",
+      "enforce owner-or-manager authorization for logout during direct action execution" in {
+        Given("a seeded account and manager and anonymous execution contexts")
+        val component = _component()
+        val fixture = _runtime_fixture()
+        val userid = EntityId("test", "logout", UserAccountQuery.collectionId)
+        val managerctx = _execution_context(
+          fixture,
+          _security_context("manager_principal", SecurityContext.Privilege.ApplicationContentManager)
+        )
+        val anonymousctx = _execution_context(
+          fixture,
+          _security_context("anonymous", SecurityContext.Privilege.User, withaccesstoken = false, extraattributes = Map("anonymous" -> "true"))
+        )
+        given ExecutionContext = managerctx
+        _seed_user_account(userid, "logout_principal", "logout@example.com").toOption.isDefined shouldBe true
+        ComponentFactory.addLoggedInUserForTest(userid)(using managerctx).toOption.isDefined shouldBe true
+
+        When("logout is executed from manager and anonymous contexts")
+        val managerresult = _execute(
+          component,
+          managerctx,
+          _dummy_action("User", "logout", "userAccountId" -> userid.print)
+        ).toOption.isDefined
+
+        val anonymousresult = _execute(
+          component,
+          anonymousctx,
+          _dummy_action("User", "logout", "userAccountId" -> userid.print)
+        ).toOption.isDefined
+
+        Then("the manager is authorized and the anonymous context is rejected")
+        managerresult shouldBe true
+        anonymousresult shouldBe false
+      }
+
+      "enforce owner-or-manager authorization for logoutAll during direct action execution" in {
+        Given("a seeded account and manager and anonymous execution contexts")
+        val component = _component()
+        val fixture = _runtime_fixture()
+        val userid = EntityId("test", "logout_all", UserAccountQuery.collectionId)
+        val managerctx = _execution_context(
+          fixture,
+          _security_context("manager_principal", SecurityContext.Privilege.ApplicationContentManager)
+        )
+        val anonymousctx = _execution_context(
+          fixture,
+          _security_context("anonymous", SecurityContext.Privilege.User, withaccesstoken = false, extraattributes = Map("anonymous" -> "true"))
+        )
+        given ExecutionContext = managerctx
+        _seed_user_account(userid, "logout_all_principal", "logout-all@example.com").toOption.isDefined shouldBe true
+
+        When("logoutAll is executed from manager and anonymous contexts")
+        val managerresult = _execute(
+          component,
+          managerctx,
+          _dummy_action("User", "logoutAll", "userAccountId" -> userid.print)
+        ).toOption.isDefined
+
+        val anonymousresult = _execute(
+          component,
+          anonymousctx,
+          _dummy_action("User", "logoutAll", "userAccountId" -> userid.print)
+        ).toOption.isDefined
+
+        Then("the manager is authorized and the anonymous context is rejected")
+        managerresult shouldBe true
+        anonymousresult shouldBe false
+      }
+
+      "enforce owner-or-manager authorization during direct action execution" in {
+        Given("a seeded account and owner and other-user execution contexts")
+        val component = _component()
+        val fixture = _runtime_fixture()
+        val userid = EntityId("test", s"owner_${System.nanoTime}", UserAccountQuery.collectionId)
+        val ownerctx = _execution_context(fixture, _security_context(userid.print, SecurityContext.Privilege.User))
+        val otherctx = _execution_context(fixture, _security_context("other_principal", SecurityContext.Privilege.User))
+        given ExecutionContext = ownerctx
+        _seed_user_account(userid, "owner_principal", "owner@example.com").toOption.isDefined shouldBe true
+        ComponentFactory.authorizeUserAccountEntityOperation(
           "changePassword",
-          "userAccountId" -> userId.print,
-          "currentPassword" -> "secret",
-          "newPassword" -> "secret-2"
+          org.goldenport.record.Record.dataAuto("userAccountId" -> userid.print),
+          "UserAccount"
+        ).toOption.isDefined shouldBe true
+
+        When("changePassword is executed from owner and other-user contexts")
+        val ownerresult = _execute(
+          component,
+          ownerctx,
+          _dummy_action(
+            "User",
+            "changePassword",
+            "userAccountId" -> userid.print,
+            "currentPassword" -> "secret",
+            "newPassword" -> "secret-2"
+          )
+        ).toOption.isDefined
+
+        val otherresult = _execute(
+          component,
+          otherctx,
+          _dummy_action(
+            "User",
+            "changePassword",
+            "userAccountId" -> userid.print,
+            "currentPassword" -> "secret",
+            "newPassword" -> "blocked"
+          )
+        ).toOption.isDefined
+
+        Then("the owner is authorized and the other user is rejected")
+        ownerresult shouldBe true
+        otherresult shouldBe false
+      }
+
+      "authorize an account owner from the stable public principal id without datastore lookup" in {
+        Given("an account id with a stable public principal id")
+        val fixture = _runtime_fixture()
+        val publicprincipalid = s"public_owner_${System.nanoTime}"
+        val userid = EntityId(
+          UserAccountQuery.collectionId.major,
+          UserAccountQuery.collectionId.minor,
+          UserAccountQuery.collectionId,
+          entropy = Some(publicprincipalid)
         )
-      ).toOption.isDefined shouldBe true
-
-      _execute(
-        component,
-        otherCtx,
-        _dummy_action(
-          "User",
-          "changePassword",
-          "userAccountId" -> userId.print,
-          "currentPassword" -> "secret",
-          "newPassword" -> "blocked"
+        val ownerctx = _execution_context(
+          fixture,
+          _security_context(publicprincipalid, SecurityContext.Privilege.User)
         )
-      ).toOption.isDefined shouldBe false
+
+        When("owner authorization is checked against the stable principal id")
+        val authorization = ComponentFactory.authorizeOwnerOrManagerUserAccount(
+          org.goldenport.record.Record.dataAuto("userAccountId" -> userid.print),
+          org.goldenport.cncf.operation.CmlOperationAccess("owner_or_manager")
+        )(using ownerctx)
+
+        Then("the owner is authorized without a datastore lookup")
+        authorization shouldBe Consequence.unit
+      }
+
+      "enforce manager-only authorization during direct action execution" in {
+        Given("a component with manager and ordinary-user execution contexts")
+        val component = _component()
+        val fixture = _runtime_fixture()
+        val managerctx = _execution_context(fixture, _security_context("manager_principal", SecurityContext.Privilege.ApplicationContentManager))
+        val userctx = _execution_context(fixture, _security_context("plain_user_principal", SecurityContext.Privilege.User))
+
+        When("the list operation is executed from both contexts")
+        val managerresult = _execute(
+          component,
+          managerctx,
+          _dummy_action("Management", "listUserAccounts")
+        ).toOption.isDefined
+
+        val userresult = _execute(
+          component,
+          userctx,
+          _dummy_action("Management", "listUserAccounts")
+        ).toOption.isDefined
+
+        Then("the manager is authorized and the ordinary user is rejected")
+        managerresult shouldBe true
+        userresult shouldBe false
+      }
+
+      "accept self-service verification actions for the current user" in {
+        Given("a seeded account and its owner execution context")
+        val component = _component()
+        val fixture = _runtime_fixture()
+        val userid = EntityId("test", s"verified_${System.nanoTime}", UserAccountQuery.collectionId)
+        val ownerctx = _execution_context(fixture, _security_context(userid.print, SecurityContext.Privilege.User))
+        given ExecutionContext = ownerctx
+        _seed_user_account(userid, "verified_owner_principal", "verified@example.com").toOption.isDefined shouldBe true
+
+        When("email and phone verification actions are executed for the owner")
+        val emailresult = _execute(
+          component,
+          ownerctx,
+          _dummy_action(
+            "User",
+            "verifyMyEmail",
+            "userAccountId" -> userid.print,
+            "proofToken" -> "email-proof"
+          )
+        ).toOption.isDefined
+
+        val phoneresult = _execute(
+          component,
+          ownerctx,
+          _dummy_action(
+            "User",
+            "verifyMyPhone",
+            "userAccountId" -> userid.print,
+            "phoneNumber" -> "+819012345678",
+            "proofToken" -> "phone-proof"
+          )
+        ).toOption.isDefined
+
+        Then("both self-service verification actions are accepted")
+        emailresult shouldBe true
+        phoneresult shouldBe true
+      }
     }
 
-    "authorize an account owner from the stable public principal id without datastore lookup" in {
-      val fixture = _runtime_fixture()
-      val publicprincipalid = s"public_owner_${System.nanoTime}"
-      val userid = EntityId(
-        UserAccountQuery.collectionId.major,
-        UserAccountQuery.collectionId.minor,
-        UserAccountQuery.collectionId,
-        entropy = Some(publicprincipalid)
-      )
-      val ownerctx = _execution_context(
-        fixture,
-        _security_context(publicprincipalid, SecurityContext.Privilege.User)
-      )
+    "build status update directives" which {
+      "build status update fields with synchronized activation status" in {
+        Given("a manager execution context and a suspended status with a reason")
+        given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
 
-      ComponentFactory.authorizeOwnerOrManagerUserAccount(
-        org.goldenport.record.Record.dataAuto("userAccountId" -> userid.print),
-        org.goldenport.cncf.operation.CmlOperationAccess("owner_or_manager")
-      )(using ownerctx) shouldBe Consequence.unit
-    }
+        When("the suspended status update fields are built")
+        val changes = ComponentFactory.statusUpdateFields(UserAccountStatus.suspended, Some("policy_violation"))
 
-    "enforce manager-only authorization during direct action execution" in {
-      val component = _component()
-      val fixture = _runtime_fixture()
-      val managerCtx = _execution_context(fixture, _security_context("manager_principal", SecurityContext.Privilege.ApplicationContentManager))
-      val userCtx = _execution_context(fixture, _security_context("plain_user_principal", SecurityContext.Privilege.User))
+        Then("status, suspension metadata, and activation status are synchronized")
+        changes.status shouldBe Update.set(UserAccountStatus.suspended)
+        changes.suspendedBy.isSet shouldBe true
+        changes.suspensionReason shouldBe Update.set(UserAccountSuspensionReason("policy_violation"))
+        changes.suspendedAt.isSet shouldBe true
+        changes.resourceAttributes.activationStatus shouldBe Update.set(org.simplemodeling.model.statemachine.ActivationStatus.Deactivated)
+      }
 
-      _execute(
-        component,
-        managerCtx,
-        _dummy_action("Management", "listUserAccounts")
-      ).toOption.isDefined shouldBe true
+      "clear suspension fields when status is restored" in {
+        Given("a manager execution context and a registered status")
+        given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
 
-      _execute(
-        component,
-        userCtx,
-        _dummy_action("Management", "listUserAccounts")
-      ).toOption.isDefined shouldBe false
-    }
+        When("the registered status update fields are built")
+        val changes = ComponentFactory.statusUpdateFields(UserAccountStatus.registered)
 
-    "accept self-service verification actions for the current user" in {
-      val component = _component()
-      val fixture = _runtime_fixture()
-      val userId = EntityId("test", s"verified_${System.nanoTime}", UserAccountQuery.collectionId)
-      val ownerCtx = _execution_context(fixture, _security_context(userId.print, SecurityContext.Privilege.User))
-      given ExecutionContext = ownerCtx
-      _seed_user_account(userId, "verified_owner_principal", "verified@example.com").toOption.isDefined shouldBe true
-
-      _execute(
-        component,
-        ownerCtx,
-        _dummy_action(
-          "User",
-          "verifyMyEmail",
-          "userAccountId" -> userId.print,
-          "proofToken" -> "email-proof"
-        )
-      ).toOption.isDefined shouldBe true
-
-      _execute(
-        component,
-        ownerCtx,
-        _dummy_action(
-          "User",
-          "verifyMyPhone",
-          "userAccountId" -> userId.print,
-          "phoneNumber" -> "+819012345678",
-          "proofToken" -> "phone-proof"
-        )
-      ).toOption.isDefined shouldBe true
-    }
-
-    "build status update fields with synchronized activation status" in {
-      given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
-      val changes = ComponentFactory.statusUpdateFields(UserAccountStatus.suspended, Some("policy_violation"))
-      changes.status shouldBe Update.set(UserAccountStatus.suspended)
-      changes.suspendedBy.isSet shouldBe true
-      changes.suspensionReason shouldBe Update.set(UserAccountSuspensionReason("policy_violation"))
-      changes.suspendedAt.isSet shouldBe true
-      changes.resourceAttributes.activationStatus shouldBe Update.set(org.simplemodeling.model.statemachine.ActivationStatus.Deactivated)
-    }
-
-    "clear suspension fields when status is restored" in {
-      given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
-      val changes = ComponentFactory.statusUpdateFields(UserAccountStatus.registered)
-      changes.status shouldBe Update.set(UserAccountStatus.registered)
-      changes.suspendedAt shouldBe Update.setNull
-      changes.suspendedBy shouldBe Update.setNull
-      changes.suspensionReason shouldBe Update.setNull
-      changes.resourceAttributes.activationStatus shouldBe Update.set(org.simplemodeling.model.statemachine.ActivationStatus.Active)
+        Then("suspension metadata is cleared and activation is restored")
+        changes.status shouldBe Update.set(UserAccountStatus.registered)
+        changes.suspendedAt shouldBe Update.setNull
+        changes.suspendedBy shouldBe Update.setNull
+        changes.suspensionReason shouldBe Update.setNull
+        changes.resourceAttributes.activationStatus shouldBe Update.set(org.simplemodeling.model.statemachine.ActivationStatus.Active)
+      }
     }
   }
 
@@ -510,32 +699,32 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
     subsystem.components.find(_.name == component.name).getOrElse(component)
   }
 
-  private def _runtime_fixture(): _RuntimeFixture =
-    _RuntimeFixture(ExecutionContext.create().runtime.core)
+  private def _runtime_fixture(): RuntimeFixture =
+    RuntimeFixture(ExecutionContext.create().scope.core)
 
   private def _execution_context(
-    fixture: _RuntimeFixture,
+    fixture: RuntimeFixture,
     security: SecurityContext
   ): ExecutionContext = {
     val base = ExecutionContext.create()
-    val eventEngine = EventEngine.noop(DataStore.noop())
+    val eventengine = EventEngine.noop(DataStore.noop())
     lazy val context: ExecutionContext = _with_security(ExecutionContext.withRuntimeContext(base, runtime), security)
-    lazy val uow: UnitOfWork = new UnitOfWork(context, eventEngine, CommitRecorder.noop)
+    lazy val uow: UnitOfWork = new UnitOfWork(context, eventengine, CommitRecorder.noop)
     lazy val interpreter: UnitOfWorkInterpreter = new UnitOfWorkInterpreter(uow)
-    lazy val idInterpreter = new (UnitOfWorkOp ~> Consequence) {
+    lazy val idinterpreter = new (UnitOfWorkOp ~> Consequence) {
       def apply[A](fa: UnitOfWorkOp[A]): Consequence[A] =
         Consequence(interpreter.execute(fa))
     }
     lazy val runtime: RuntimeContext = new RuntimeContext(
       core = fixture.core,
       unitOfWorkSupplier = () => uow,
-      unitOfWorkInterpreterFn = idInterpreter,
-      commitAction = uowArg => {
-        val _ = uowArg.commit()
+      unitOfWorkInterpreterFn = idinterpreter,
+      commitAction = uowarg => {
+        val _ = uowarg.commit()
         ()
       },
-      abortAction = uowArg => {
-        val _ = uowArg.rollback()
+      abortAction = uowarg => {
+        val _ = uowarg.rollback()
         ()
       },
       disposeAction = _ => (),
@@ -551,18 +740,18 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
     ExecutionContext.withSecurityContext(ctx, security)
 
   private def _security_context(
-    principalId: String,
+    principalid: String,
     privilege: SecurityContext.Privilege,
-    withAccessToken: Boolean = true,
-    extraAttributes: Map[String, String] = Map.empty
+    withaccesstoken: Boolean = true,
+    extraattributes: Map[String, String] = Map.empty
   ): SecurityContext =
     SecurityContext(
       principal = new Principal {
-        def id: PrincipalId = PrincipalId(principalId)
+        def id: PrincipalId = PrincipalId(principalid)
         def attributes: Map[String, String] =
           privilege.attributes ++
-            (if (withAccessToken) Map("access_token" -> s"token-$principalId") else Map.empty) ++
-            extraAttributes
+            (if (withaccesstoken) Map("access_token" -> s"token-$principalid") else Map.empty) ++
+            extraattributes
       },
       capabilities = privilege.capabilities,
       level = privilege.level
@@ -570,10 +759,10 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
 
   private def _seed_user_account(
     id: EntityId,
-    ownerPrincipalId: String,
+    ownerprincipalid: String,
     email: String
   )(using ExecutionContext): Consequence[Unit] = {
-    val principal = ObjectId(Identifier(ownerPrincipalId))
+    val principal = ObjectId(Identifier(ownerprincipalid))
     val rights = SecurityAttributes.Rights(
       SecurityAttributes.Rights.Permissions(read = true, write = true, execute = true),
       SecurityAttributes.Rights.Permissions(read = true, write = false, execute = false),
@@ -613,22 +802,22 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
     operation: String,
     properties: (String, Any)*
   ): Action =
-    _DummyAction(_request(service, operation, properties*), operation)
+    DummyAction(_request(service, operation, properties*), operation)
 
-  private final case class _RuntimeFixture(core: org.goldenport.cncf.context.ScopeContext.Core)
+  private final case class RuntimeFixture(core: org.goldenport.cncf.context.ScopeContext.Core)
 
-  private final case class _DummyAction(
+  private final case class DummyAction(
     request: Request,
-    operationName: String
+    operationname: String
   ) extends Action {
-    override def name: String = operationName
+    override def name: String = operationname
     override def createCall(core: ActionCall.Core): ActionCall =
-      _DummyActionCall(core, this)
+      DummyActionCall(core, this)
   }
 
-  private final case class _DummyActionCall(
+  private final case class DummyActionCall(
     core: ActionCall.Core,
-    override val action: _DummyAction
+    override val action: DummyAction
   ) extends ProcedureActionCall {
     override def execute(): Consequence[OperationResponse] =
       Consequence.success(OperationResponse.void)

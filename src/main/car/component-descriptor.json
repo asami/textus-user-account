@@ -1,0 +1,8 @@
+{
+  "name": "textus-user-account",
+  "version": "0.6.0-SNAPSHOT",
+  "component": "UserAccount",
+  "config": {
+    "textus.server.default-port": "18001"
+  }
+}

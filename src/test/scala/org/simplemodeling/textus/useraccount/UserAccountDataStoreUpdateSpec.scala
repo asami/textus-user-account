@@ -7,8 +7,8 @@ import org.goldenport.cncf.action.{Action, ActionCall, FunctionalActionCall, Pro
 import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentOrigin}
 import org.goldenport.cncf.component.builtin.messagedeliverystub.MessageDeliveryStubComponent
 import org.goldenport.cncf.context.{DataStoreContext, EntityStoreContext, ExecutionContext, Principal, PrincipalId, RuntimeContext, SecurityContext, SessionContext}
-import org.goldenport.cncf.security.AuthenticationRequest
-import org.goldenport.cncf.datastore.{DataStore, DataStoreSpace}
+import org.goldenport.cncf.security.{AuthenticationRequest, SessionId}
+import org.goldenport.cncf.datastore.{DataStore, DataStoreSpace, SearchableDataStore}
 import org.goldenport.cncf.datastore.sql.SqlDataStore
 import org.goldenport.datatype.{EmailAddress, Identifier, Name, ObjectId, PhoneNumber}
 import org.goldenport.protocol.{Property, Request}
@@ -36,7 +36,8 @@ import java.security.MessageDigest
  * @since   Apr.  7, 2026
  *  version Apr. 25, 2026
  *  version Jun. 18, 2026
- * @version Jul. 22, 2026
+ *  version Jul. 22, 2026
+ * @version Aug.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -51,1891 +52,2285 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     )
 
   "test-owned datastore" should {
-    "persist direct updates for a seeded user account" in {
-      val fixture = _fixture()
-      given ExecutionContext = fixture.executionContext
-      val userid = _user_account_id("probe")
-      _seed_user_account(userid, "probe_principal", "probe@example.com").toOption.isDefined shouldBe true
+    "direct datastore mutation" which {
+      "persist direct updates for a seeded user account" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        given ExecutionContext = fixture.executioncontext
+        val userid = _user_account_id("probe")
+        _seed_user_account(userid, "probe_principal", "probe@example.com").toOption.isDefined shouldBe true
 
-      val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
-      val eid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
-      val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
+        val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
+        val eid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
+        val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
 
-      datastore.update(
-        cid,
-        eid,
-        Record.dataAuto(
-          "emailVerifiedAt" -> "2026-04-07T00:00:00Z",
-          "phoneNumber" -> "+819012345678"
-        )
-      ).toOption.isDefined shouldBe true
-
-      val stored = datastore.load(cid, eid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
-      withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
-        stored.flatMap(_.getString("emailVerifiedAt")) shouldBe Some("2026-04-07T00:00:00Z")
-        stored.flatMap(_.getString("phoneNumber")) shouldBe Some("+819012345678")
-      }
-    }
-
-    "resolve only linked verified federated identities through ordinary sessions" in {
-      val fixture = _fixture()
-      given ExecutionContext = fixture.executionContext
-      val userid = _user_account_id("federated_identity")
-      val identity = VerifiedFederatedIdentity.create(
-        provider = "google",
-        externalSubject = " provider-subject-001 ",
-        authenticatedAt = java.time.Instant.parse("2026-07-22T00:00:00Z")
-      ).toOption.get
-      _seed_user_account(userid, "federated_owner", "federated@example.com").toOption.isDefined shouldBe true
-
-      When("an unlinked verified subject is resolved")
-      val unlinked = ComponentFactory.authenticateFederatedIdentity(identity)
-
-      Then("authentication fails without creating a session")
-      unlinked.toOption shouldBe empty
-      _stored_records(AccessSessionQuery.collectionId) shouldBe empty
-      _stored_records(RefreshSessionQuery.collectionId) shouldBe empty
-
-      When("the subject is explicitly linked")
-      val linked = ComponentFactory.linkFederatedIdentity(userid, identity)
-      val duplicate = ComponentFactory.linkFederatedIdentity(userid, identity)
-
-      Then("the provider and subject key remains unique")
-      linked.toOption.isDefined shouldBe true
-      duplicate.toOption shouldBe empty
-      duplicate.toString.toLowerCase(java.util.Locale.ROOT) should include("already linked")
-      _stored_records(FederatedIdentityQuery.collectionId).flatMap(_.getString("externalSubject")) shouldBe Vector(" provider-subject-001 ")
-      _stored_records(FederatedIdentityQuery.collectionId).flatMap(_.getString("linkedAt")) should not contain identity.authenticatedAt.toString
-
-      When("the linked verified subject is authenticated")
-      val result = ComponentFactory.authenticateFederatedIdentity(identity)
-
-      Then("the ordinary access and refresh sessions are issued without secrets")
-      val authenticated = result.toOption.get
-      authenticated.attributes.get("authenticationMethod") shouldBe Some("federated")
-      authenticated.attributes.get("federationProvider") shouldBe Some("google")
-      authenticated.attributes.keySet should not contain "accessToken"
-      authenticated.attributes.keySet should not contain "refreshToken"
-      authenticated.session.flatMap(_.refreshSessionId) should not be empty
-      _stored_records(AccessSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
-      _stored_records(RefreshSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
-      _stored_records(FederatedIdentityQuery.collectionId).flatMap(_.getAny("lastAuthenticatedAt")).nonEmpty shouldBe true
-
-      When("the link is revoked")
-      val linkedIdentity = linked.toOption.get
-      val identityCollection = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(FederatedIdentityQuery.collectionId).toOption.get
-      val identityStore = summon[ExecutionContext].dataStoreSpace.dataStore(identityCollection).toOption.get
-      identityStore.update(
-        identityCollection,
-        org.goldenport.cncf.datastore.DataStore.EntryId(linkedIdentity.id),
-        Record.dataAuto("revokedAt" -> java.time.Instant.parse("2026-07-22T01:00:00Z"))
-      ).toOption.isDefined shouldBe true
-      val revoked = ComponentFactory.authenticateFederatedIdentity(identity)
-
-      Then("authentication is rejected and no additional session is issued")
-      revoked.toOption shouldBe empty
-      revoked.toString.toLowerCase(java.util.Locale.ROOT) should include("revoked")
-      _stored_records(AccessSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
-      _stored_records(RefreshSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
-    }
-
-    "enforce the resolved auth profile before local or federated authentication" in {
-      val fixture = _fixture()
-      given ExecutionContext = fixture.executionContext
-
-      When("local password authentication is disabled")
-      val localDisabled = _component(_auth_profile_configuration(
-        localPasswordEnabled = false,
-        federationEnabled = false,
-        providers = ""
-      )).authenticationProviders.head.login(
-        AuthenticationRequest(Map("email" -> "profile@example.com", "password" -> "secret"))
-      )
-
-      Then("a password request is rejected before credential lookup")
-      localDisabled.toOption shouldBe empty
-      localDisabled.toString.toLowerCase(java.util.Locale.ROOT) should include("local password authentication is disabled")
-
-      When("a federation provider is outside the enabled profile")
-      val providerDisabled = _component(_auth_profile_configuration(
-        localPasswordEnabled = true,
-        federationEnabled = true,
-        providers = "github"
-      )).authenticationProviders.head.authenticate(
-        AuthenticationRequest(Map(
-          "federation.provider" -> "google",
-          "federation.assertion" -> "provider-proof"
-        ))
-      )
-
-      Then("the callback is rejected without adapter invocation")
-      providerDisabled.toOption shouldBe empty
-      providerDisabled.toString.toLowerCase(java.util.Locale.ROOT) should include("not enabled")
-
-      When("a profile-enabled provider has no registered adapter")
-      val adapterMissing = _component(_auth_profile_configuration(
-        localPasswordEnabled = true,
-        federationEnabled = true,
-        providers = "google"
-      )).authenticationProviders.head.authenticate(
-        AuthenticationRequest(Map(
-          "federation.provider" -> "google",
-          "federation.assertion" -> "provider-proof"
-        ))
-      )
-
-      Then("the callback fails closed rather than falling back to another method")
-      adapterMissing.toOption shouldBe empty
-      adapterMissing.toString.toLowerCase(java.util.Locale.ROOT) should include("no registered adapter")
-
-      When("a profile-enabled provider has a registered verified-identity adapter")
-      val userid = _user_account_id("profile_adapter")
-      val identity = VerifiedFederatedIdentity.create("google", "profile-adapter-subject").toOption.get
-      _seed_user_account(userid, "profile_adapter_owner", "profile-adapter@example.com").toOption.isDefined shouldBe true
-      ComponentFactory.linkFederatedIdentity(userid, identity).toOption.isDefined shouldBe true
-      var adapterInvoked = false
-      val component = _component(
-        new ComponentFactory {
-          override def federatedAuthenticationAdapters: Vector[FederatedAuthenticationAdapter] = Vector(
-            new FederatedAuthenticationAdapter {
-              val provider: String = "google"
-              def authenticate(request: AuthenticationRequest)(using ExecutionContext) = {
-                adapterInvoked = true
-                org.goldenport.Consequence.success(identity)
-              }
-            }
+        When("the direct datastore update is applied")
+        val updateresult = datastore.update(
+          cid,
+          eid,
+          Record.dataAuto(
+            "emailVerifiedAt" -> "2026-04-07T00:00:00Z",
+            "phoneNumber" -> "+819012345678"
           )
-        },
-        _auth_profile_configuration(
-          localPasswordEnabled = false,
-          federationEnabled = true,
-          providers = "google"
-        )
-      )
-      val adapterSelected = component.authenticationProviders.head.authenticate(
-        AuthenticationRequest(Map(
-          "federation.provider" -> "google",
-          "federation.assertion" -> "provider-proof"
-        ))
-      )
+        ).toOption.isDefined
 
-      Then("only that adapter produces the standard internal authentication result")
-      adapterInvoked shouldBe true
-      adapterSelected.toOption.flatten.map(_.attributes.get("federationProvider")) shouldBe Some(Some("google"))
-      _stored_records(AccessSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
-    }
+        Then("the direct datastore update succeeds")
+        updateresult shouldBe true
 
-    "persist direct datastore updates executed through ActionEngine" in {
-      val fixture = _fixture()
-      given ExecutionContext = fixture.executionContext
-      val component = _component()
-      val userid = _user_account_id("probe_action")
-      _seed_user_account(userid, "probe_principal", "probe-action@example.com").toOption.isDefined shouldBe true
-
-      val action = _ProbeUpdateAction(userid)
-      val call = component.logic.createActionCall(action, fixture.executionContext)
-      component.actionEngine.execute(call).toOption.isDefined shouldBe true
-
-      val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
-      val eid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
-      val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
-      val stored = datastore.load(cid, eid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
-      withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
-        stored.flatMap(_.getString("emailVerifiedAt")) shouldBe Some("2026-04-07T00:00:00Z")
-      }
-    }
-
-    "persist typed patch updates through entity_update action execution" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val userid = _user_account_id("typed_update")
-      _seed_user_account(userid, "probe_principal", "typed-update@example.com").toOption.isDefined shouldBe true
-
-      val action = _ProbeEntityPatchAction(userid)
-      val managerctx = _with_security(
-        fixture,
-        "probe_principal",
-        privilege = SecurityContext.Privilege.ApplicationContentManager
-      )
-      val call = action.createCall(ActionCall.Core(action, managerctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-
-      val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
-      val dsid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
-      val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
-      val stored = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
-      withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
-        stored.flatMap(_.getAny("emailVerifiedAt")) should not be empty
-      }
-    }
-
-    "normalize datastore key aliases with last non-null value precedence" in {
-      val compatible = ComponentFactory.normalizeDataStoreRecord(
-        Record.dataAuto(
-          "email_verified_at" -> "2026-04-07T00:00:00Z",
-          "emailVerifiedAt" -> "2026-04-07T00:00:00Z"
-        )
-      )
-      compatible.getString("emailVerifiedAt") shouldBe Some("2026-04-07T00:00:00Z")
-
-      val latest = ComponentFactory.normalizeDataStoreRecord(
-        Record.dataAuto(
-          "emailVerifiedAt" -> "2026-04-07T00:00:00Z",
-          "email_verified_at" -> "2026-04-08T00:00:00Z"
-        )
-      )
-      latest.getString("emailVerifiedAt") shouldBe Some("2026-04-08T00:00:00Z")
-    }
-
-    "execute login with a manually built UserLogin" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_manual")
-      _seed_user_account(userid, ownerprincipalid, "integration-manual@example.com").toOption.isDefined shouldBe true
-      _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val request = Request.ofService(
-        "User",
-        "login",
-        properties = List(
-          Property("email", "integration-manual@example.com", None),
-          Property("password", "secret", None)
-        )
-      )
-      val action = org.simplemodeling.textus.useraccount.UserAccountComponent.UserService.UserLogin.unsafeForTest(
-        request,
-        request.toRecord
-      )
-      val call = component.logic.createActionCall(action, anonymousctx)
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-      val sessions = {
-        val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-        summon[ExecutionContext].dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      }
-      sessions.count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
-      val response = result.toOption.get.asInstanceOf[RecordResponse].record
-      response.getString("accessToken") should not be empty
-      response.getString("accessSessionId") should not be empty
-      response.getString("refreshToken") should not be empty
-      response.getString("refreshSessionId") should not be empty
-      val accesssessionid = response.getString("accessSessionId").getOrElse(fail("missing accessSessionId"))
-      val refreshsessionid = response.getString("refreshSessionId").getOrElse(fail("missing refreshSessionId"))
-      accesssessionid.length should be <= 64
-      refreshsessionid.length should be <= 64
-      EntityId.parse(accesssessionid).toOption should not be empty
-      EntityId.parse(refreshsessionid).toOption should not be empty
-    }
-
-    "reject anonymous-only login under an authenticated caller context" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_authenticated_caller")
-      _seed_user_account(userid, ownerprincipalid, "integration-authenticated@example.com", loginName = Some("authenticated-login")).toOption.isDefined shouldBe true
-      _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
-
-      val staleaccesssessionid = _access_session_id("stale_authenticated_caller").print
-      val authenticatedctx = _with_security(
-        fixture,
-        userid.print,
-        extraAttributes = Map("accessToken" -> staleaccesssessionid)
-      )
-      val result = _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService(
-          "User",
-          "login",
-          properties = List(
-            Property("username", "authenticated-login", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-
-      result.toOption.isDefined shouldBe false
-    }
-
-    "execute login after side-effect update wiring" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_only")
-      _seed_user_account(
-        userid,
-        ownerprincipalid,
-        "integration@example.com",
-        phoneNumber = Some("+819012345678")
-      ).toOption.isDefined shouldBe true
-      _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val result = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "login",
-          properties = List(
-            Property("email", "integration@example.com", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      result.toOption.isDefined shouldBe true
-    }
-
-    "register exact case-sensitive login names and enforce exact uniqueness" in {
-      Given("an anonymous registration context")
-      val fixture = _fixture()
-      val component = _component()
-      val anonymousctx = _with_security(
-        fixture,
-        "register_lookup_owner",
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-
-      When("a lowercase login name is registered and resolved by exact lookup")
-      val registered = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "register",
-          properties = List(
-            Property("name", "Alice", None),
-            Property("title", "member", None),
-            Property("loginName", "alice", None),
-            Property("email", "alice@example.com", None),
-            Property("password", "secret", None),
-            Property("locale", "ja-JP", None),
-            Property("timeZone", "Asia/Tokyo", None)
-          )
-        )
-      )
-      withClue(s"registered=$registered") {
-        registered.toOption.isDefined shouldBe true
+        When("the updated record is loaded")
+        val stored = datastore.load(cid, eid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
+          Then("the expected behavior is observed")
+          stored.flatMap(_.getString("emailVerifiedAt")) shouldBe Some("2026-04-07T00:00:00Z")
+          stored.flatMap(_.getString("phoneNumber")) shouldBe Some("+819012345678")
+        }
       }
 
-      val lookedup = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "lookupUserByLoginName",
-          properties = List(Property("loginName", "alice", None))
-        )
-      )
-      lookedup.toOption.isDefined shouldBe true
-      val response = lookedup.toOption.get.asInstanceOf[RecordResponse].record
-      response.getString("loginName").orElse(response.getString("loginName")) shouldBe Some("alice")
-      response.getString("email") shouldBe Some("alice@example.com")
-      response.getString("locale") shouldBe Some("ja-JP")
-      response.getString("timeZone").orElse(response.getString("timeZone")) shouldBe Some("Asia/Tokyo")
-
-      Then("the stored value is preserved and a differently cased lookup does not match")
-      val wrongcase = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "lookupUserByLoginName",
-          properties = List(Property("loginName", "Alice", None))
-        )
-      )
-      wrongcase.isFaillure shouldBe true
-
-      And("the differently cased identity can be registered independently")
-      val casevariant = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "register",
-          properties = List(
-            Property("name", "Alice Uppercase", None),
-            Property("title", "member", None),
-            Property("loginName", "Alice", None),
-            Property("email", "alice-uppercase@example.com", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      casevariant.toOption.isDefined shouldBe true
-
-      And("an exact duplicate is rejected even when its email differs")
-      val duplicate = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "register",
-          properties = List(
-            Property("name", "Alice Duplicate", None),
-            Property("title", "member", None),
-            Property("loginName", "alice", None),
-            Property("email", "alice-duplicate@example.com", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      duplicate.isFaillure shouldBe true
     }
+    "federated authentication and profile configuration" which {
+      "resolve only linked verified federated identities through ordinary sessions" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        given ExecutionContext = fixture.executioncontext
+        val userid = _user_account_id("federated_identity")
+        val identity = VerifiedFederatedIdentity.create(
+          provider = "google",
+          externalSubject = " provider-subject-001 ",
+          authenticatedAt = java.time.Instant.parse("2026-07-22T00:00:00Z")
+        ).toOption.get
+        _seed_user_account(userid, "federated_owner", "federated@example.com").toOption.isDefined shouldBe true
 
-    "execute login for a registered user" in {
-      val fixture = _fixture()
-      val component = _component()
-      val anonymousctx = _with_security(
-        fixture,
-        "register_login_owner",
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
+        When("an unlinked verified subject is resolved")
+        val unlinked = ComponentFactory.authenticateFederatedIdentity(identity)
 
-      val registered = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "register",
-          properties = List(
-            Property("name", "Bob", None),
-            Property("title", "member", None),
-            Property("loginName", "bob", None),
-            Property("email", "bob@example.com", None),
-            Property("password", "secret", None)
-          )
+        Then("authentication fails without creating a session")
+        unlinked.toOption shouldBe empty
+        _stored_records(AccessSessionQuery.collectionId) shouldBe empty
+        _stored_records(RefreshSessionQuery.collectionId) shouldBe empty
+
+        When("the subject is explicitly linked")
+        val linked = ComponentFactory.linkFederatedIdentity(userid, identity)
+        val duplicate = ComponentFactory.linkFederatedIdentity(userid, identity)
+
+        Then("the provider and subject key remains unique")
+        linked.toOption.isDefined shouldBe true
+        duplicate.toOption shouldBe empty
+        duplicate.toString.toLowerCase(java.util.Locale.ROOT) should include("already linked")
+        _stored_records(FederatedIdentityQuery.collectionId).flatMap(_.getString("externalSubject")) shouldBe Vector(" provider-subject-001 ")
+        _stored_records(FederatedIdentityQuery.collectionId).flatMap(_.getString("linkedAt")) should not contain identity.authenticatedAt.toString
+
+        When("the linked verified subject is authenticated")
+        val result = ComponentFactory.authenticateFederatedIdentity(identity)
+        val authenticated = result.toOption.get
+
+        Then("the ordinary access and refresh sessions are issued without secrets")
+        authenticated.attributes.get("authenticationMethod") shouldBe Some("federated")
+        authenticated.attributes.get("federationProvider") shouldBe Some("google")
+        authenticated.attributes.keySet should not contain "accessToken"
+        authenticated.attributes.keySet should not contain "refreshToken"
+        authenticated.session.flatMap(_.refreshSessionId) should not be empty
+        _stored_records(AccessSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+        _stored_records(RefreshSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+        _stored_records(FederatedIdentityQuery.collectionId).flatMap(_.getAny("lastAuthenticatedAt")).nonEmpty shouldBe true
+
+        When("the link is revoked")
+        val linkedidentity = linked.toOption.get
+        val identitycollection = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(FederatedIdentityQuery.collectionId).toOption.get
+        val identitystore = summon[ExecutionContext].dataStoreSpace.dataStore(identitycollection).toOption.get
+        val revocation = identitystore.update(
+          identitycollection,
+          org.goldenport.cncf.datastore.DataStore.EntryId(linkedidentity.id),
+          Record.dataAuto("revokedAt" -> java.time.Instant.parse("2026-07-22T01:00:00Z"))
         )
-      )
-      withClue(s"registered=$registered") {
-        registered.toOption.isDefined shouldBe true
+        Then("the link revocation is persisted")
+        revocation.toOption.isDefined shouldBe true
+        When("the revoked link is authenticated")
+        val revoked = ComponentFactory.authenticateFederatedIdentity(identity)
+
+        Then("authentication is rejected and no additional session is issued")
+        revoked.toOption shouldBe empty
+        revoked.toString.toLowerCase(java.util.Locale.ROOT) should include("revoked")
+        _stored_records(AccessSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+        _stored_records(RefreshSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
       }
 
-      val login = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "login",
-          properties = List(
-            Property("identifier", "bob", None),
-            Property("password", "secret", None)
-          )
+      "enforce the resolved auth profile before local or federated authentication" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        given ExecutionContext = fixture.executioncontext
+
+        When("local password authentication is disabled")
+        val localdisabled = _component(_auth_profile_configuration(
+          localpasswordenabled = false,
+          federationenabled = false,
+          providers = ""
+        )).authenticationProviders.head.login(
+          AuthenticationRequest(Map("email" -> "profile@example.com", "password" -> "secret"))
         )
-      )
-      login.toOption.isDefined shouldBe true
-      val response = login.toOption.get.asInstanceOf[RecordResponse].record
-      response.getString("accessToken") should not be empty
-      response.getString("accessSessionId") should not be empty
-      response.getString("refreshToken") should not be empty
-      response.getString("userAccountId") should not be empty
-    }
 
-    "execute login for a registered user in SQLite datastore mode" in {
-      val fixture = _sqlite_fixture()
-      val component = _component()
-      val anonymousctx = _with_security(
-        fixture,
-        "register_login_sqlite_owner",
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
+        Then("a password request is rejected before credential lookup")
+        localdisabled.toOption shouldBe empty
+        localdisabled.toString.toLowerCase(java.util.Locale.ROOT) should include("local password authentication is disabled")
 
-      val registered = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "register",
-          properties = List(
-            Property("name", "Sqlite Bob", None),
-            Property("title", "member", None),
-            Property("loginName", "sqlite-bob", None),
-            Property("email", "sqlite-bob@example.com", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      withClue(s"registered=$registered") {
-        registered.toOption.isDefined shouldBe true
-      }
-
-      val login = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "login",
-          properties = List(
-            Property("identifier", "sqlite-bob", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      login.toOption.isDefined shouldBe true
-      val response = login.toOption.get.asInstanceOf[RecordResponse].record
-      response.getString("accessToken") should not be empty
-      response.getString("accessSessionId") should not be empty
-      response.getString("refreshToken") should not be empty
-      response.getString("userAccountId") should not be empty
-    }
-
-    "reject loginName lookup for suspended accounts" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val userid = _user_account_id("lookup_suspended")
-      _seed_user_account(
-        userid,
-        "lookup_suspended_owner",
-        "lookup-suspended@example.com",
-        loginName = Some("suspended-user"),
-        status = UserAccountStatus.suspended
-      ).toOption.isDefined shouldBe true
-
-      val lookedup = _execute_request(
-        component,
-        fixture.executionContext,
-        Request.ofService(
-          "User",
-          "lookupUserByLoginName",
-          properties = List(Property("loginName", "suspended-user", None))
-        )
-      )
-      lookedup.isSuccess shouldBe false
-    }
-
-    "resolve current user id from persisted access session token" in {
-      val fixture = _fixture()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "session_owner"
-      val userid = _user_account_id("session_current")
-      val token = "token-session_owner"
-      _seed_user_account(userid, ownerprincipalid, "session-current@example.com").toOption.isDefined shouldBe true
-      _seed_access_session(userid, ownerprincipalid, token).toOption.isDefined shouldBe true
-
-      val authenticatedctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        extraAttributes = Map("accessToken" -> token)
-      )
-      ComponentFactory.currentLoggedInUserId()(using authenticatedctx).toOption shouldBe Some(userid)
-    }
-
-    "load user account aggregate with its user profile" in {
-      val component = _component()
-      val ownerprincipalid = "aggregate_owner"
-      val ownerctx = ExecutionContext.withSecurityContext(component.logic.executionContext(), _security_context(ownerprincipalid))
-      given ExecutionContext = ownerctx
-      val userid = _user_account_id("aggregate_profile")
-      _seed_user_account(userid, ownerprincipalid, "aggregate-profile@example.com").toOption.isDefined shouldBe true
-      _seed_user_profile(userid, ownerprincipalid).toOption.isDefined shouldBe true
-
-      val result = _execute_request(
-        component,
-        ownerctx,
-        Request.ofService(
-          "aggregate",
-          "loadUserAccount",
-          properties = List(Property("id", userid.print, None))
-        )
-      )
-      result.toOption.isDefined shouldBe true
-    }
-
-    "load user profile view" in {
-      val component = _component()
-      val ownerprincipalid = "view_owner"
-      val managerctx = ExecutionContext.withSecurityContext(
-        component.logic.executionContext(),
-        _security_context("manager_principal", privilege = SecurityContext.Privilege.ApplicationContentManager)
-      )
-      given ExecutionContext = managerctx
-      val userid = _user_account_id("view_profile")
-      val profileid = _user_profile_id("view_profile")
-      _seed_user_account(userid, ownerprincipalid, "view-profile@example.com").toOption.isDefined shouldBe true
-      _seed_user_profile(userid, ownerprincipalid, Some(profileid)).toOption.isDefined shouldBe true
-
-      val result = _execute_request(
-        component,
-        managerctx,
-        Request.ofService(
-          "view",
-          "loadUserProfile",
-          properties = List(Property("id", profileid.print, None))
-        )
-      )
-      result.toOption.isDefined shouldBe true
-      val response = result.toOption.get.asInstanceOf[RecordResponse].record
-      val identitypresentation = ComponentFactory.normalizeDataStoreRecord(
-        response.getRecord("identityPresentation").getOrElse(fail("identityPresentation missing"))
-      )
-      identitypresentation.getString("displayName") shouldBe Some("Integration User")
-      identitypresentation.getString("nickname") shouldBe Some("integ-user")
-      identitypresentation.getString("avatarUrl") shouldBe Some("https://example.com/avatar/integration-user.png")
-    }
-
-    "logout should revoke only the current session pair" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "logout_current_owner"
-      val userid = _user_account_id("logout_current")
-      val currentaccesstoken = "access-token-current"
-      val currentrefreshtoken = "refresh-token-current"
-      val otheraccesstoken = "access-token-other"
-      val otherrefreshtoken = "refresh-token-other"
-      _seed_user_account(userid, ownerprincipalid, "logout-current@example.com").toOption.isDefined shouldBe true
-      val currentrefreshid = _seed_refresh_session(userid, ownerprincipalid, currentrefreshtoken).toOption.get
-      _seed_access_session(userid, ownerprincipalid, currentaccesstoken, Some(currentrefreshid)).toOption.isDefined shouldBe true
-      _seed_refresh_session(userid, ownerprincipalid, otherrefreshtoken).toOption.isDefined shouldBe true
-      _seed_access_session(userid, ownerprincipalid, otheraccesstoken, None).toOption.isDefined shouldBe true
-
-      val authenticatedctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        extraAttributes = Map(
-          "accessToken" -> currentaccesstoken,
-          "refreshToken" -> currentrefreshtoken
-        )
-      )
-      val result = _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService(
-          "User",
-          "logout",
-          properties = List(Property("userAccountId", userid.print, None))
-        )
-      )
-      result.toOption.isDefined shouldBe true
-
-      val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-      val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val revokedrefreshcount = refreshrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").nonEmpty)
-      revokedrefreshcount shouldBe 1
-      val activerefreshcount = refreshrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
-      activerefreshcount shouldBe 1
-
-      val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-      val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val revokedaccesscount = accessrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").nonEmpty)
-      revokedaccesscount shouldBe 1
-      val activeaccesscount = accessrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
-      activeaccesscount shouldBe 1
-    }
-
-    "logout should resolve the current access session from the standard session context" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val publicprincipalid = "logout_session_context"
-      val userid = _user_account_id(publicprincipalid)
-      val accesstoken = "access-token-session-context"
-      val refreshtoken = "refresh-token-session-context"
-      _seed_user_account(userid, publicprincipalid, "logout-session-context@example.com").toOption.isDefined shouldBe true
-      val refreshid = _seed_refresh_session(userid, publicprincipalid, refreshtoken).toOption.get
-      val accessid = _seed_access_session(userid, publicprincipalid, accesstoken, Some(refreshid)).toOption.get
-
-      val authenticatedctx = fixture.contextFor(
-        _security_context(
-          publicprincipalid,
-          withAccessToken = false,
-          session = Some(SessionContext(
-            sessionId = Some(accessid.print),
-            tokenId = Some(accessid.print),
-            tokenKind = Some("access")
+        When("a federation provider is outside the enabled profile")
+        val providerdisabled = _component(_auth_profile_configuration(
+          localpasswordenabled = true,
+          federationenabled = true,
+          providers = "github"
+        )).authenticationProviders.head.authenticate(
+          AuthenticationRequest(Map(
+            "federation.provider" -> "google",
+            "federation.assertion" -> "provider-proof"
           ))
         )
-      )
-      val result = _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService(
-          "User",
-          "logout",
-          properties = List(Property("userAccountId", userid.print, None))
-        )
-      )
-      result.toOption.isDefined shouldBe true
 
-      val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-      val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      accessrecords.find(_.getString("id").contains(accessid.print)).flatMap(_.getString("revokedAt")) should not be empty
+        Then("the callback is rejected without adapter invocation")
+        providerdisabled.toOption shouldBe empty
+        providerdisabled.toString.toLowerCase(java.util.Locale.ROOT) should include("not enabled")
+
+        When("a profile-enabled provider has no registered adapter")
+        val adaptermissing = _component(_auth_profile_configuration(
+          localpasswordenabled = true,
+          federationenabled = true,
+          providers = "google"
+        )).authenticationProviders.head.authenticate(
+          AuthenticationRequest(Map(
+            "federation.provider" -> "google",
+            "federation.assertion" -> "provider-proof"
+          ))
+        )
+
+        Then("the callback fails closed rather than falling back to another method")
+        adaptermissing.toOption shouldBe empty
+        adaptermissing.toString.toLowerCase(java.util.Locale.ROOT) should include("no registered adapter")
+
+        When("a profile-enabled provider with a registered verified-identity adapter is prepared")
+        val userid = _user_account_id("profile_adapter")
+        val identity = VerifiedFederatedIdentity.create("google", "profile-adapter-subject").toOption.get
+        val seedresult = _seed_user_account(userid, "profile_adapter_owner", "profile-adapter@example.com")
+        val linkresult = ComponentFactory.linkFederatedIdentity(userid, identity)
+
+        var adapterinvoked = false
+        val component = _component(
+          new ComponentFactory {
+            override def federatedAuthenticationAdapters: Vector[FederatedAuthenticationAdapter] = Vector(
+              new FederatedAuthenticationAdapter {
+                val provider: String = "google"
+                def authenticate(request: AuthenticationRequest)(using ExecutionContext) = {
+                  adapterinvoked = true
+                  org.goldenport.Consequence.success(identity)
+                }
+              }
+            )
+          },
+          _auth_profile_configuration(
+            localpasswordenabled = false,
+            federationenabled = true,
+            providers = "google"
+          )
+        )
+
+        Then("the provider account and verified identity preparation succeeds")
+        seedresult.toOption.isDefined shouldBe true
+        linkresult.toOption.isDefined shouldBe true
+
+        When("the registered verified-identity adapter authenticates the provider assertion")
+        val adapterselected = component.authenticationProviders.head.authenticate(
+          AuthenticationRequest(Map(
+            "federation.provider" -> "google",
+            "federation.assertion" -> "provider-proof"
+          ))
+        )
+
+        Then("only that adapter produces the standard internal authentication result")
+        adapterinvoked shouldBe true
+        adapterselected.toOption.flatten.map(_.attributes.get("federationProvider")) shouldBe Some(Some("google"))
+        _stored_records(AccessSessionQuery.collectionId).count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+      }
+
     }
+    "component datastore mutation" which {
+      "persist direct datastore updates executed through ActionEngine" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        given ExecutionContext = fixture.executioncontext
+        val component = _component()
+        val userid = _user_account_id("probe_action")
+        _seed_user_account(userid, "probe_principal", "probe-action@example.com").toOption.isDefined shouldBe true
 
-    "logoutAll should revoke all session pairs for the account" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "logout_all_owner"
-      val userid = _user_account_id("logout_all")
-      val currentaccesstoken = "access-token-all-current"
-      val currentrefreshtoken = "refresh-token-all-current"
-      _seed_user_account(userid, ownerprincipalid, "logout-all@example.com").toOption.isDefined shouldBe true
-      val refreshid1 = _seed_refresh_session(userid, ownerprincipalid, currentrefreshtoken).toOption.get
-      _seed_access_session(userid, ownerprincipalid, currentaccesstoken, Some(refreshid1)).toOption.isDefined shouldBe true
-      _seed_refresh_session(userid, ownerprincipalid, "refresh-token-all-other").toOption.isDefined shouldBe true
-      _seed_access_session(userid, ownerprincipalid, "access-token-all-other", None).toOption.isDefined shouldBe true
+        val action = ProbeUpdateAction(userid)
+        val call = component.logic.createActionCall(action, fixture.executioncontext)
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the direct update action succeeds")
+        result.toOption.isDefined shouldBe true
 
-      val authenticatedctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        extraAttributes = Map(
-          "accessToken" -> currentaccesstoken,
-          "refreshToken" -> currentrefreshtoken
+        When("the updated record is loaded")
+        val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
+        val eid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
+        val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
+        val stored = datastore.load(cid, eid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
+          Then("the updated record contains the direct change")
+          stored.flatMap(_.getString("emailVerifiedAt")) shouldBe Some("2026-04-07T00:00:00Z")
+        }
+      }
+
+      "persist typed patch updates through entity_update action execution" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val userid = _user_account_id("typed_update")
+        _seed_user_account(userid, "probe_principal", "typed-update@example.com").toOption.isDefined shouldBe true
+
+        val action = ProbeEntityPatchAction(userid)
+        val managerctx = _with_security(
+          fixture,
+          "probe_principal",
+          privilege = SecurityContext.Privilege.ApplicationContentManager
         )
-      )
-      val result = _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService(
-          "User",
-          "logoutAll",
-          properties = List(Property("userAccountId", userid.print, None))
+        val call = action.createCall(ActionCall.Core(action, managerctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the typed patch action succeeds")
+        result.toOption.isDefined shouldBe true
+
+        When("the patched record is loaded")
+        val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
+        val dsid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
+        val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
+        val stored = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
+          Then("the patched record contains the typed change")
+          stored.flatMap(_.getAny("emailVerifiedAt")) should not be empty
+        }
+      }
+
+      "normalize datastore key aliases with last non-null value precedence" in {
+        Given("the scenario preconditions are established")
+        When("the behavior under test is executed")
+        val compatible = ComponentFactory.normalizeDataStoreRecord(
+          Record.dataAuto(
+            "email_verified_at" -> "2026-04-07T00:00:00Z",
+            "emailVerifiedAt" -> "2026-04-07T00:00:00Z"
+          )
         )
-      )
-      result.toOption.isDefined shouldBe true
+        val latest = ComponentFactory.normalizeDataStoreRecord(
+          Record.dataAuto(
+            "emailVerifiedAt" -> "2026-04-07T00:00:00Z",
+            "email_verified_at" -> "2026-04-08T00:00:00Z"
+          )
+        )
+        Then("the normalized aliases preserve the latest non-null value")
+        compatible.getString("emailVerifiedAt") shouldBe Some("2026-04-07T00:00:00Z")
+        latest.getString("emailVerifiedAt") shouldBe Some("2026-04-08T00:00:00Z")
+      }
 
-      val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-      val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val activerefreshcount = refreshrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
-      activerefreshcount shouldBe 0
-
-      val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-      val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val activeaccesscount = accessrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
-      activeaccesscount shouldBe 0
     }
+    "authorization and account lifecycle" which {
+      "execute login with a manually built UserLogin" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_manual")
+        _seed_user_account(userid, ownerprincipalid, "integration-manual@example.com").toOption.isDefined shouldBe true
+        _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
 
-    "rotate refresh token and issue a new token pair" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "refresh_owner"
-      val userid = _user_account_id("refresh_pair")
-      val refreshtoken = "refresh-token-owner"
-      _seed_user_account(userid, ownerprincipalid, "refresh@example.com").toOption.isDefined shouldBe true
-      val originalrefreshid = _seed_refresh_session(userid, ownerprincipalid, refreshtoken).toOption.get
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val result = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "refreshAccessToken",
-          properties = List(Property("refreshToken", refreshtoken, None))
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
         )
-      )
-      withClue(result.fold(_.toString, _ => "success")) {
+        val request = Request.ofService(
+          "User",
+          "login",
+          properties = List(
+            Property("email", "integration-manual@example.com", None),
+            Property("password", "secret", None)
+          )
+        )
+        val action = org.simplemodeling.textus.useraccount.UserAccountComponent.UserService.UserLogin.unsafeForTest(
+          request,
+          request.toRecord
+        )
+        val call = component.logic.createActionCall(action, anonymousctx)
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the login action succeeds")
+        result.toOption.isDefined shouldBe true
+        When("the issued login result is inspected")
+        val sessions = {
+          val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
+          summon[ExecutionContext].dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        }
+        val response = result.toOption.get.asInstanceOf[RecordResponse].record
+        val accesssessionid = response.getString("accessSessionId").getOrElse(fail("missing accessSessionId"))
+        val refreshsessionid = response.getString("refreshSessionId").getOrElse(fail("missing refreshSessionId"))
+        Then("the login result exposes the issued session pair")
+        sessions.count(_.getString("userAccountId").contains(userid.print)) shouldBe 1
+        response.getString("accessToken") should not be empty
+        response.getString("accessSessionId") should not be empty
+        response.getString("refreshToken") should not be empty
+        response.getString("refreshSessionId") should not be empty
+        accesssessionid.length should be <= 64
+        refreshsessionid.length should be <= 64
+        SessionId.create(accesssessionid).toOption should not be empty
+        SessionId.create(refreshsessionid).toOption should not be empty
+      }
+
+      "reject anonymous-only login under an authenticated caller context" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_authenticated_caller")
+        _seed_user_account(userid, ownerprincipalid, "integration-authenticated@example.com", loginname = Some("authenticated-login")).toOption.isDefined shouldBe true
+        _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
+
+        val staleaccesssessionid = _access_session_id("stale_authenticated_caller").print
+        val authenticatedctx = _with_security(
+          fixture,
+          userid.print,
+          extraattributes = Map("accessToken" -> staleaccesssessionid)
+        )
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService(
+            "User",
+            "login",
+            properties = List(
+              Property("username", "authenticated-login", None),
+              Property("password", "secret", None)
+            )
+          )
+        )
+
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe false
+      }
+
+      "execute login after side-effect update wiring" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_only")
+        _seed_user_account(
+          userid,
+          ownerprincipalid,
+          "integration@example.com",
+          phonenumber = Some("+819012345678")
+        ).toOption.isDefined shouldBe true
+        _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "login",
+            properties = List(
+              Property("email", "integration@example.com", None),
+              Property("password", "secret", None)
+            )
+          )
+        )
+        Then("the expected behavior is observed")
         result.toOption.isDefined shouldBe true
       }
-      val response = result.toOption.get.asInstanceOf[RecordResponse].record
-      response.getString("accessToken") should not be empty
-      response.getString("refreshToken") should not be empty
-      response.getString("refreshToken") should not be Some(refreshtoken)
 
-      val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-      val records = summon[ExecutionContext].dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val previous = records.find(_.getString("id").contains(originalrefreshid.print)).get
-      previous.getString("rotatedAt") should not be empty
-      previous.getString("successorSessionId") should not be empty
-      records.count(_.getString("userAccountId").contains(userid.print)) shouldBe 2
-    }
-
-    "detect refresh token reuse and revoke remaining sessions" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "refresh_reuse_owner"
-      val userid = _user_account_id("refresh_reuse")
-      val refreshtoken = "refresh-token-reuse"
-      _seed_user_account(userid, ownerprincipalid, "reuse@example.com").toOption.isDefined shouldBe true
-      _seed_refresh_session(userid, ownerprincipalid, refreshtoken).toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-
-      val first = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "refreshAccessToken",
-          properties = List(Property("refreshToken", refreshtoken, None))
+      "register exact case-sensitive login names and enforce exact uniqueness" in {
+        Given("an anonymous registration context")
+        val fixture = _fixture()
+        val component = _component()
+        val anonymousctx = _with_security(
+          fixture,
+          "register_lookup_owner",
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
         )
-      )
-      withClue(first.fold(_.toString, _ => "success")) {
-        first.toOption.isDefined shouldBe true
+
+        When("a lowercase login name is registered and resolved by exact lookup")
+        val registered = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "register",
+            properties = List(
+              Property("name", "Alice", None),
+              Property("title", "member", None),
+              Property("loginName", "alice", None),
+              Property("email", "alice@example.com", None),
+              Property("password", "secret", None),
+              Property("locale", "ja-JP", None),
+              Property("timeZone", "Asia/Tokyo", None)
+            )
+          )
+        )
+        Then("the lowercase login name is registered successfully")
+        withClue(s"registered=$registered") {
+          registered.toOption.isDefined shouldBe true
+        }
+
+        When("the exact lowercase login name is looked up")
+        val lookedup = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "lookupUserByLoginName",
+            properties = List(Property("loginName", "alice", None))
+          )
+        )
+        Then("the exact lowercase lookup succeeds")
+        lookedup.toOption.isDefined shouldBe true
+        When("the exact lookup response is inspected")
+        val response = lookedup.toOption.get.asInstanceOf[RecordResponse].record
+        Then("the stored value is preserved by exact lookup")
+        response.getString("loginName").orElse(response.getString("loginName")) shouldBe Some("alice")
+        response.getString("email") shouldBe Some("alice@example.com")
+        response.getString("locale") shouldBe Some("ja-JP")
+        response.getString("timeZone").orElse(response.getString("timeZone")) shouldBe Some("Asia/Tokyo")
+
+        When("a differently cased login name is looked up")
+        val wrongcase = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "lookupUserByLoginName",
+            properties = List(Property("loginName", "Alice", None))
+          )
+        )
+        Then("the differently cased lookup is rejected")
+        wrongcase.isFaillure shouldBe true
+
+        When("the differently cased identity is registered")
+        val casevariant = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "register",
+            properties = List(
+              Property("name", "Alice Uppercase", None),
+              Property("title", "member", None),
+              Property("loginName", "Alice", None),
+              Property("email", "alice-uppercase@example.com", None),
+              Property("password", "secret", None)
+            )
+          )
+        )
+        Then("the differently cased identity can be registered independently")
+        casevariant.toOption.isDefined shouldBe true
+
+        When("the exact lowercase identity is registered again with another email")
+        val duplicate = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "register",
+            properties = List(
+              Property("name", "Alice Duplicate", None),
+              Property("title", "member", None),
+              Property("loginName", "alice", None),
+              Property("email", "alice-duplicate@example.com", None),
+              Property("password", "secret", None)
+            )
+          )
+        )
+        Then("the exact duplicate is rejected even when its email differs")
+        duplicate.isFaillure shouldBe true
       }
 
-      val second = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "refreshAccessToken",
-          properties = List(Property("refreshToken", refreshtoken, None))
+      "execute login for a registered user" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        val anonymousctx = _with_security(
+          fixture,
+          "register_login_owner",
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
         )
-      )
-      second.toOption.isDefined shouldBe false
 
-      val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-      val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val activerefreshcount = refreshrecords
-        .count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
-      activerefreshcount shouldBe 0
+        When("a registered user is created")
+        val registered = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "register",
+            properties = List(
+              Property("name", "Bob", None),
+              Property("title", "member", None),
+              Property("loginName", "bob", None),
+              Property("email", "bob@example.com", None),
+              Property("password", "secret", None)
+            )
+          )
+        )
+        Then("registration succeeds")
+        withClue(s"registered=$registered") {
+          registered.toOption.isDefined shouldBe true
+        }
 
-      val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-      val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val activeaccesscount = accessrecords
-        .count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
-      activeaccesscount shouldBe 0
-    }
-
-    "authenticate through authentication-provider local login and restore the same session id" in {
-      Given("an active account with local credentials and session-display preferences")
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val userid = _user_account_id("provider_login")
-      _seed_user_account(userid, "provider_owner", "provider-login@example.com", locale = Some("ja-JP"), timeZone = Some("Asia/Tokyo")).toOption.isDefined shouldBe true
-      _seed_credential(userid, "provider_owner", "secret").toOption.isDefined shouldBe true
-
-      When("the authentication provider performs local login")
-      val provider = component.authenticationProviders.head
-      val login = provider.login(AuthenticationRequest(Map(
-        "username" -> "provider-login@example.com",
-        "password" -> "secret"
-      )))
-
-      Then("the normalized result exposes a token-redacted access session linked to refresh state")
-      login.toOption.flatten should not be empty
-      val authenticated = login.toOption.flatten.get
-      val sessionid = authenticated.session.flatMap(_.sessionId).getOrElse(fail("session id missing"))
-      val refreshsessionid = authenticated.session.flatMap(_.refreshSessionId).getOrElse(fail("refresh session id missing"))
-      authenticated.attributes.get("accessToken") shouldBe empty
-      authenticated.attributes.get("refreshToken") shouldBe empty
-      authenticated.attributes.get("locale") shouldBe Some("ja-JP")
-      authenticated.attributes.get("timeZone") shouldBe Some("Asia/Tokyo")
-      authenticated.session.flatMap(_.tokenKind) shouldBe Some("access")
-      authenticated.session.flatMap(_.attributes.get("locale")) shouldBe Some("ja-JP")
-      authenticated.session.flatMap(_.attributes.get("timeZone")) shouldBe Some("Asia/Tokyo")
-
-      And("the persisted access and refresh sessions form one active pair for the account")
-      val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-      val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val accesssession = accessrecords.find(_.getString("id").contains(sessionid)).getOrElse(fail("issued access session missing"))
-      accesssession.getString("userAccountId") shouldBe Some(userid.print)
-      accesssession.getString("refreshSessionId") shouldBe Some(refreshsessionid)
-      accesssession.getString("revokedAt") shouldBe empty
-
-      val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-      val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val refreshsession = refreshrecords.find(_.getString("id").contains(refreshsessionid)).getOrElse(fail("issued refresh session missing"))
-      refreshsession.getString("userAccountId") shouldBe Some(userid.print)
-      refreshsession.getString("revokedAt") shouldBe empty
-
-      When("the provider restores the access session by its standard session identifier")
-      val restored = provider.authenticate(AuthenticationRequest(Map(
-        "x-textus-session" -> sessionid
-      )))
-
-      Then("the restored result preserves the same linked session pair")
-      restored.toOption.flatten should not be empty
-      restored.toOption.flatten.get.principalId.value shouldBe userid.parts.entropy
-      restored.toOption.flatten.get.principalId.value.length should be <= 64
-      restored.toOption.flatten.get.attributes.get("userAccountId") shouldBe Some(userid.print)
-      restored.toOption.flatten.get.attributes.get("locale") shouldBe Some("ja-JP")
-      restored.toOption.flatten.get.attributes.get("timeZone") shouldBe Some("Asia/Tokyo")
-      restored.toOption.flatten.get.session.flatMap(_.sessionId) shouldBe Some(sessionid)
-      restored.toOption.flatten.get.session.flatMap(_.refreshSessionId) shouldBe Some(refreshsessionid)
-    }
-
-    "seed debug account only when debug auth is enabled" in {
-      ComponentFactory.resetEphemeralSecurityStateForTest()
-      val component = _component(_debug_auth_nested_configuration(
-        seed = true,
-        autologin = false,
-        loginname = "debug-seed-test",
-        email = "debug-seed-test@example.com",
-        password = "debug-seed-password"
-      ))
-      given ExecutionContext = component.logic.executionContext()
-      val provider = component.authenticationProviders.head
-
-      val login = provider.login(AuthenticationRequest(Map(
-        "username" -> "debug-seed-test",
-        "password" -> "debug-seed-password"
-      )))
-
-      login.toOption.flatten should not be empty
-      login.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-seed-test")
-      login.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
-    }
-
-    "seed debug account after collection bootstrap" in {
-      ComponentFactory.resetEphemeralSecurityStateForTest()
-      val component = _bootstrapped_component(_debug_auth_nested_configuration(
-        seed = true,
-        autologin = false,
-        loginname = "debug-bootstrap-test",
-        email = "debug-bootstrap-test@example.com",
-        password = "debug-bootstrap-password"
-      ))
-      given ExecutionContext = component.logic.executionContext()
-      val provider = component.authenticationProviders.head
-
-      val login = provider.login(AuthenticationRequest(Map(
-        "username" -> "debug-bootstrap-test",
-        "password" -> "debug-bootstrap-password"
-      )))
-
-      login.toOption.flatten should not be empty
-      login.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-bootstrap-test")
-    }
-
-    "keep an existing debug user credential unchanged" in {
-      ComponentFactory.resetEphemeralSecurityStateForTest()
-      val component = _bootstrapped_component(_debug_auth_nested_configuration(
-        seed = true,
-        autologin = false,
-        loginname = "debug-existing-test",
-        email = "debug-existing-test@example.com",
-        password = "debug-new-password"
-      ))
-      given ExecutionContext = component.logic.executionContext()
-      val userid = _user_account_id("debug_existing")
-      _seed_user_account(
-        userid,
-        "debug_existing_owner",
-        "debug-existing-test@example.com",
-        loginName = Some("debug-existing-test")
-      ).toOption.isDefined shouldBe true
-      _seed_credential(userid, "debug_existing_owner", "debug-old-password").toOption.isDefined shouldBe true
-      val provider = component.authenticationProviders.head
-
-      val oldlogin = provider.login(AuthenticationRequest(Map(
-        "username" -> "debug-existing-test",
-        "password" -> "debug-old-password"
-      )))
-      val newlogin = provider.login(AuthenticationRequest(Map(
-        "username" -> "debug-existing-test",
-        "password" -> "debug-new-password"
-      )))
-
-      oldlogin.toOption.flatten should not be empty
-      newlogin.toOption.flatten shouldBe empty
-    }
-
-    "keep test login disabled without debug auth configuration" in {
-      ComponentFactory.resetEphemeralSecurityStateForTest()
-      val component = _component()
-      given ExecutionContext = component.logic.executionContext()
-      val provider = component.authenticationProviders.head
-
-      val login = provider.login(AuthenticationRequest(Map(
-        "username" -> "test",
-        "password" -> "test"
-      )))
-
-      login.toOption.flatten shouldBe empty
-    }
-
-    "auto-login restores a real debug access session" in {
-      ComponentFactory.resetEphemeralSecurityStateForTest()
-      val component = _component(_debug_auth_configuration(
-        seed = true,
-        autologin = true,
-        loginname = "debug-auto-test",
-        email = "debug-auto-test@example.com"
-      ))
-      given ExecutionContext = component.logic.executionContext()
-      val provider = component.authenticationProviders.head
-
-      val current = provider.currentSession(AuthenticationRequest(Map.empty))
-
-      current.toOption.flatten should not be empty
-      current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-auto-test")
-      current.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
-    }
-
-    "auto-login is allowed in demo mode" in {
-      ComponentFactory.resetEphemeralSecurityStateForTest()
-      val component = _component(_debug_auth_configuration(
-        seed = true,
-        autologin = true,
-        operationmode = "demo",
-        loginname = "demo",
-        email = "demo@example.com"
-      ))
-      given ExecutionContext = component.logic.executionContext()
-      val provider = component.authenticationProviders.head
-
-      val current = provider.currentSession(AuthenticationRequest(Map.empty))
-
-      current.toOption.flatten should not be empty
-      current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("demo")
-      current.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
-    }
-
-    "auto-login restores a real debug access session after collection bootstrap" in {
-      ComponentFactory.resetEphemeralSecurityStateForTest()
-      val component = _bootstrapped_component(_debug_auth_configuration(
-        seed = true,
-        autologin = true,
-        loginname = "debug-auto-bootstrap-test",
-        email = "debug-auto-bootstrap-test@example.com"
-      ))
-      given ExecutionContext = component.logic.executionContext()
-      val provider = component.authenticationProviders.head
-
-      val current = provider.currentSession(AuthenticationRequest(Map.empty))
-
-      current.toOption.flatten should not be empty
-      current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-auto-bootstrap-test")
-      current.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
-    }
-
-    "auto-login recovers when a stale browser session cookie is present" in {
-      ComponentFactory.resetEphemeralSecurityStateForTest()
-      val component = _component(_debug_auth_configuration(
-        seed = true,
-        autologin = true,
-        loginname = "debug-auto-stale-session-test",
-        email = "debug-auto-stale-session-test@example.com"
-      ))
-      given ExecutionContext = component.logic.executionContext()
-      val provider = component.authenticationProviders.head
-
-      val current = provider.currentSession(AuthenticationRequest(Map(
-        "x-textus-session" -> "missing-session"
-      )))
-
-      current.toOption.flatten should not be empty
-      current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-auto-stale-session-test")
-      current.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
-    }
-
-    "reject debug auth in production mode during component initialization" in {
-      ComponentFactory.resetEphemeralSecurityStateForTest()
-
-      val thrown = intercept[IllegalArgumentException] {
-        _component(_debug_auth_configuration(seed = true, autologin = false, operationmode = "production"))
+        When("the registered user logs in")
+        val login = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "login",
+            properties = List(
+              Property("identifier", "bob", None),
+              Property("password", "secret", None)
+            )
+          )
+        )
+        Then("login issues a session response")
+        login.toOption.isDefined shouldBe true
+        When("the issued login response is inspected")
+        val response = login.toOption.get.asInstanceOf[RecordResponse].record
+        Then("the issued session response contains the session pair")
+        response.getString("accessToken") should not be empty
+        response.getString("accessSessionId") should not be empty
+        response.getString("refreshToken") should not be empty
+        response.getString("userAccountId") should not be empty
       }
-      thrown.getMessage should include ("textus.debug.auth.enabled")
-    }
 
-    "return authentication-provider local-login current session summary from session id" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val userid = _user_account_id("provider_current_session")
-      _seed_user_account(
-        userid,
-        "provider_owner",
-        "provider-current@example.com",
-        loginName = Some("provider-current-login")
-      ).toOption.isDefined shouldBe true
-      _seed_credential(userid, "provider_owner", "secret").toOption.isDefined shouldBe true
+      "execute login for a registered user in SQLite datastore mode" in {
+        Given("the scenario preconditions are established")
+        val fixture = _sqlite_fixture()
+        val component = _component()
+        val anonymousctx = _with_security(
+          fixture,
+          "register_login_sqlite_owner",
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
 
-      val provider = component.authenticationProviders.head
-      val login = provider.login(AuthenticationRequest(Map(
-        "email" -> "provider-current@example.com",
-        "password" -> "secret"
-      )))
-      val sessionid = login.toOption.flatten.flatMap(_.session.flatMap(_.sessionId)).getOrElse(fail("session id missing"))
-
-      val current = provider.currentSession(AuthenticationRequest(Map(
-        "x-textus-session" -> sessionid
-      )))
-      current.toOption.flatten should not be empty
-      current.toOption.flatten.get.principalId.value shouldBe userid.parts.entropy
-      current.toOption.flatten.get.principalId.value.length should be <= 64
-      current.toOption.flatten.get.attributes.get("userAccountId") shouldBe Some(userid.print)
-      current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("provider-current-login")
-      current.toOption.flatten.get.session.flatMap(_.sessionId) shouldBe Some(sessionid)
-    }
-
-    "revoke authentication-provider local-login session on logout so subsequent restore fails" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val userid = _user_account_id("provider_logout")
-      _seed_user_account(userid, "provider_owner", "provider-logout@example.com").toOption.isDefined shouldBe true
-      _seed_credential(userid, "provider_owner", "secret").toOption.isDefined shouldBe true
-
-      val provider = component.authenticationProviders.head
-      val sessionid = provider.login(AuthenticationRequest(Map(
-        "email" -> "provider-logout@example.com",
-        "password" -> "secret"
-      ))).toOption.flatten.flatMap(_.session.flatMap(_.sessionId)).getOrElse(fail("session id missing"))
-
-      provider.logout(AuthenticationRequest(Map(
-        "x-textus-session" -> sessionid
-      ))).toOption.flatten.flatMap(_.sessionId) shouldBe Some(sessionid)
-
-      provider.authenticate(AuthenticationRequest(Map(
-        "x-textus-session" -> sessionid
-      ))).toOption.flatten.isDefined shouldBe false
-    }
-
-    "treat invalid authentication-provider local-login session deterministically without throwing" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val provider = component.authenticationProviders.head
-
-      val result = provider.authenticate(AuthenticationRequest(Map(
-        "x-textus-session" -> "missing-session"
-      )))
-
-      result.toOption shouldBe Some(None)
-    }
-
-    "treat invalid authentication-provider local-login current session as anonymous" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val provider = component.authenticationProviders.head
-
-      val result = provider.currentSession(AuthenticationRequest(Map(
-        "x-textus-session" -> "missing-session"
-      )))
-
-      result.toOption shouldBe Some(None)
-    }
-
-    "treat missing stored authentication-provider local-login current session as anonymous" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val provider = component.authenticationProviders.head
-      val sessionid = _access_session_id("missing_stored_current_session").print
-
-      val result = provider.currentSession(AuthenticationRequest(Map(
-        "x-textus-session" -> sessionid
-      )))
-
-      result.toOption shouldBe Some(None)
-    }
-
-    "treat invalid authentication-provider local-login logout as already cleared" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val provider = component.authenticationProviders.head
-
-      val result = provider.logout(AuthenticationRequest(Map(
-        "x-textus-session" -> "missing-session"
-      )))
-
-      result.toOption.isDefined shouldBe true
-      result.toOption.flatten shouldBe empty
-    }
-
-    "rotate internal token state while preserving authentication-provider session id" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val userid = _user_account_id("provider_rotate")
-      _seed_user_account(userid, "provider_owner", "provider-rotate@example.com").toOption.isDefined shouldBe true
-      val refreshid = _seed_refresh_session(userid, "provider_owner", "refresh-token-provider").toOption.get
-      val accessid = _seed_access_session(userid, "provider_owner", "access-token-provider", Some(refreshid)).toOption.get
-
-      val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-      val accessdsid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(accessid).toOption.get
-      val accessdatastore = summon[ExecutionContext].dataStoreSpace.dataStore(accesscid).toOption.get
-      accessdatastore.update(
-        accesscid,
-        accessdsid,
-        Record.dataAuto("expiresAt" -> "2026-04-01T00:00:00Z")
-      ).toOption.isDefined shouldBe true
-
-      val provider = component.authenticationProviders.head
-      val restored = provider.authenticate(AuthenticationRequest(Map(
-        "x-textus-session" -> accessid.print
-      )))
-      restored.toOption.flatten should not be empty
-      restored.toOption.flatten.get.session.flatMap(_.sessionId) shouldBe Some(accessid.print)
-
-      val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-      val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
-      val previous = refreshrecords.find(_.getString("id").contains(refreshid.print)).getOrElse(fail("previous refresh missing"))
-      previous.getString("rotatedAt") should not be empty
-      previous.getString("successorSessionId") should not be empty
-
-      val rotatedaccess = accessdatastore.load(accesscid, accessdsid).toOption.flatten
-        .map(ComponentFactory.normalizeDataStoreRecord)
-        .getOrElse(fail("rotated access missing"))
-      rotatedaccess.getString("refreshSessionId") should not be Some(refreshid.print)
-      rotatedaccess.getString("revokedAt") shouldBe empty
-    }
-
-    "persist login-like patch after raw entity lookup under owner context without access token" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_patch")
-      _seed_user_account(userid, ownerprincipalid, "integration@example.com").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val action = _ProbeEntityPatchAction(userid)
-      val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "persist current login-like typed load and working-set side effect path" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_workingset")
-      _seed_user_account(userid, ownerprincipalid, "integration@example.com").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val action = _ProbeWorkingSetUpsertAction(userid)
-      val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "persist login-like working-set put plus login-shaped response" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_shape")
-      _seed_user_account(userid, ownerprincipalid, "integration@example.com").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val action = _ProbeLoginWorkingSetOnlyAction(userid)
-      val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "persist combined login side effects outside the real login operation path" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_side_effects")
-      _seed_user_account(userid, ownerprincipalid, "integration@example.com").toOption.isDefined shouldBe true
-
-      val managerctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        privilege = SecurityContext.Privilege.ApplicationContentManager
-      )
-      val action = _ProbeLoginSideEffectsAction(userid)
-      val call = action.createCall(ActionCall.Core(action, managerctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "keep working when only raw user lookup is included in a procedure probe action" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_probe_user_proc")
-      _seed_user_account(userid, ownerprincipalid, "integration-user-proc@example.com").toOption.isDefined shouldBe true
-      _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val action = _ProbeRawUserLookupProcedureAction("integration-user-proc@example.com")
-      val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "keep working when only raw user lookup is included in a probe action" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_probe_user_only")
-      _seed_user_account(userid, ownerprincipalid, "integration-user-only@example.com").toOption.isDefined shouldBe true
-      _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val action = _ProbeRawUserLookupLoginAction("integration-user-only@example.com")
-      val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "show recovered entity id from raw user lookup record" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_probe_id_compare")
-      _seed_user_account(userid, ownerprincipalid, "integration-id-compare@example.com").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val action = _ProbeCompareRecoveredUserIdAction(userid, "integration-id-compare@example.com")
-      val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "show raw user-account search records before typed lookup" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_probe_dump")
-      _seed_user_account(userid, ownerprincipalid, "integration-dump@example.com").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val action = _ProbeDumpRawUserRecordsAction("integration-dump@example.com")
-      val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "surface current duplicate failure when only typed user load is included in a probe action" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_probe_typed_load")
-      _seed_user_account(userid, ownerprincipalid, "integration-typed-load@example.com").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val action = _ProbeTypedUserLoadAction(userid)
-      val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "persist entity update in a raw lookup probe action under owner context without access token" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("login_probe_raw")
-      _seed_user_account(userid, ownerprincipalid, "integration-raw@example.com").toOption.isDefined shouldBe true
-      _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
-
-      val anonymousctx = _with_security(
-        fixture,
-        ownerprincipalid,
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
-      val action = _ProbeRawLookupLoginAction("integration-raw@example.com", "secret")
-      val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
-      val result = component.actionEngine.execute(call)
-      result.toOption.isDefined shouldBe true
-    }
-
-    "persist verification updates through actual component operations" in {
-      val fixture = _fixture()
-      val component = _component()
-      given ExecutionContext = fixture.executionContext
-      val ownerprincipalid = "integration_owner"
-      val userid = _user_account_id("integration")
-      _seed_user_account(
-        userid,
-        ownerprincipalid,
-        "integration@example.com",
-        phoneNumber = Some("+819012345678")
-      ).toOption.isDefined shouldBe true
-      _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
-
-      val authenticatedctx = _with_security(fixture, userid.print)
-      ComponentFactory.addLoggedInUserForTest(userid)(using authenticatedctx).toOption.isDefined shouldBe true
-      _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService(
-          "User",
-          "verifyMyEmail",
-          properties = List(
-            Property("proofToken", "email-proof", None)
+        When("a SQLite-backed registered user is created")
+        val registered = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "register",
+            properties = List(
+              Property("name", "Sqlite Bob", None),
+              Property("title", "member", None),
+              Property("loginName", "sqlite-bob", None),
+              Property("email", "sqlite-bob@example.com", None),
+              Property("password", "secret", None)
+            )
           )
         )
-      ).toOption.isDefined shouldBe true
+        Then("registration succeeds")
+        withClue(s"registered=$registered") {
+          registered.toOption.isDefined shouldBe true
+        }
 
-      _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService(
-          "User",
-          "verifyMyPhone",
-          properties = List(
-            Property("phoneNumber", "+819012345678", None),
-            Property("proofToken", "phone-proof", None)
+        When("the SQLite-backed user logs in")
+        val login = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "login",
+            properties = List(
+              Property("identifier", "sqlite-bob", None),
+              Property("password", "secret", None)
+            )
           )
         )
-      ).toOption.isDefined shouldBe true
+        Then("login issues a session response")
+        login.toOption.isDefined shouldBe true
+        When("the issued SQLite login response is inspected")
+        val response = login.toOption.get.asInstanceOf[RecordResponse].record
+        Then("the issued SQLite session response contains the session pair")
+        response.getString("accessToken") should not be empty
+        response.getString("accessSessionId") should not be empty
+        response.getString("refreshToken") should not be empty
+        response.getString("userAccountId") should not be empty
+      }
 
-      val cid = fixture.executionContext.entityStoreSpace.dataStoreCollection(userid).toOption.get
-      val dsid = fixture.executionContext.entityStoreSpace.dataStoreEntryId(userid).toOption.get
-      val datastore = fixture.executionContext.dataStoreSpace.dataStore(cid).toOption.get
-      val stored = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
-      withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
-        stored.flatMap(_.getAny("emailVerifiedAt")) should not be empty
-        stored.flatMap(_.getAny("phoneVerifiedAt")) should not be empty
-        stored.flatMap(_.getString("phoneNumber")) shouldBe Some("+819012345678")
-        stored.flatMap(_.getAny("lastLoginAt")) shouldBe empty
+      "reject loginName lookup for suspended accounts" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val userid = _user_account_id("lookup_suspended")
+        _seed_user_account(
+          userid,
+          "lookup_suspended_owner",
+          "lookup-suspended@example.com",
+          loginname = Some("suspended-user"),
+          status = UserAccountStatus.suspended
+        ).toOption.isDefined shouldBe true
+
+        When("the behavior under test is executed")
+        val lookedup = _execute_request(
+          component,
+          fixture.executioncontext,
+          Request.ofService(
+            "User",
+            "lookupUserByLoginName",
+            properties = List(Property("loginName", "suspended-user", None))
+          )
+        )
+        Then("the expected behavior is observed")
+        lookedup.isSuccess shouldBe false
+      }
+
+      "resolve current user id from persisted access session token" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "session_owner"
+        val userid = _user_account_id("session_current")
+        val token = "token-session_owner"
+        _seed_user_account(userid, ownerprincipalid, "session-current@example.com").toOption.isDefined shouldBe true
+        _seed_access_session(userid, ownerprincipalid, token).toOption.isDefined shouldBe true
+
+        val authenticatedctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          extraattributes = Map("accessToken" -> token)
+        )
+        When("the current login user id is resolved")
+        val currentuserid = ComponentFactory.currentLoggedInUserId()(using authenticatedctx)
+        Then("the expected behavior is observed")
+        currentuserid.toOption shouldBe Some(userid)
+      }
+
+      "load user account aggregate with its user profile" in {
+        Given("the scenario preconditions are established")
+        val component = _component()
+        val ownerprincipalid = "aggregate_owner"
+        val ownerctx = ExecutionContext.withSecurityContext(component.logic.executionContext(), _security_context(ownerprincipalid))
+        given ExecutionContext = ownerctx
+        val userid = _user_account_id("aggregate_profile")
+        _seed_user_account(userid, ownerprincipalid, "aggregate-profile@example.com").toOption.isDefined shouldBe true
+        _seed_user_profile(userid, ownerprincipalid).toOption.isDefined shouldBe true
+
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          ownerctx,
+          Request.ofService(
+            "aggregate",
+            "loadUserAccount",
+            properties = List(Property("id", userid.print, None))
+          )
+        )
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "load user profile view" in {
+        Given("the scenario preconditions are established")
+        val component = _component()
+        val ownerprincipalid = "view_owner"
+        val managerctx = ExecutionContext.withSecurityContext(
+          component.logic.executionContext(),
+          _security_context("manager_principal", privilege = SecurityContext.Privilege.ApplicationContentManager)
+        )
+        given ExecutionContext = managerctx
+        val userid = _user_account_id("view_profile")
+        val profileid = _user_profile_id("view_profile")
+        _seed_user_account(userid, ownerprincipalid, "view-profile@example.com").toOption.isDefined shouldBe true
+        _seed_user_profile(userid, ownerprincipalid, Some(profileid)).toOption.isDefined shouldBe true
+
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          managerctx,
+          Request.ofService(
+            "view",
+            "loadUserProfile",
+            properties = List(Property("id", profileid.print, None))
+          )
+        )
+        Then("the profile view request succeeds")
+        result.toOption.isDefined shouldBe true
+        When("the returned profile view is inspected")
+        val response = result.toOption.get.asInstanceOf[RecordResponse].record
+        val identitypresentation = ComponentFactory.normalizeDataStoreRecord(
+          response.getRecord("identityPresentation").getOrElse(fail("identityPresentation missing"))
+        )
+        Then("the profile view exposes its identity presentation")
+        identitypresentation.getString("displayName") shouldBe Some("Integration User")
+        identitypresentation.getString("nickname") shouldBe Some("integ-user")
+        identitypresentation.getString("avatarUrl") shouldBe Some("https://example.com/avatar/integration-user.png")
+      }
+
+    }
+    "sessions, token rotation, and logout" which {
+      "logout should revoke only the current session pair" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "logout_current_owner"
+        val userid = _user_account_id("logout_current")
+        val currentaccesstoken = "access-token-current"
+        val currentrefreshtoken = "refresh-token-current"
+        val otheraccesstoken = "access-token-other"
+        val otherrefreshtoken = "refresh-token-other"
+        _seed_user_account(userid, ownerprincipalid, "logout-current@example.com").toOption.isDefined shouldBe true
+        val currentrefreshid = _seed_refresh_session(userid, ownerprincipalid, currentrefreshtoken).toOption.get
+        _seed_access_session(userid, ownerprincipalid, currentaccesstoken, Some(currentrefreshid)).toOption.isDefined shouldBe true
+        _seed_refresh_session(userid, ownerprincipalid, otherrefreshtoken).toOption.isDefined shouldBe true
+        _seed_access_session(userid, ownerprincipalid, otheraccesstoken, None).toOption.isDefined shouldBe true
+
+        val authenticatedctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          extraattributes = Map(
+            "accessToken" -> currentaccesstoken,
+            "refreshToken" -> currentrefreshtoken
+          )
+        )
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService(
+            "User",
+            "logout",
+            properties = List(Property("userAccountId", userid.print, None))
+          )
+        )
+        Then("the logout request succeeds")
+        result.toOption.isDefined shouldBe true
+
+        When("the persisted current session pairs are inspected")
+        val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
+        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val revokedrefreshcount = refreshrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").nonEmpty)
+        Then("only the current session pair is revoked")
+        revokedrefreshcount shouldBe 1
+        val activerefreshcount = refreshrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
+        activerefreshcount shouldBe 1
+
+        When("the persisted current access sessions are inspected")
+        val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
+        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val revokedaccesscount = accessrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").nonEmpty)
+        val activeaccesscount = accessrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
+        Then("the current access session pair is revoked consistently")
+        revokedaccesscount shouldBe 1
+        activeaccesscount shouldBe 1
+      }
+
+      "logout should resolve an AuthenticationResult canonical session context without an access token" in {
+        Given("an issued access session and its canonical AuthenticationResult session context")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val publicprincipalid = "logout_session_context"
+        val userid = _user_account_id(publicprincipalid)
+        val accesstoken = "access-token-session-context"
+        val refreshtoken = "refresh-token-session-context"
+        _seed_user_account(userid, publicprincipalid, "logout-session-context@example.com").toOption.isDefined shouldBe true
+        val refreshid = _seed_refresh_session(userid, publicprincipalid, refreshtoken).toOption.get
+        val accessid = _seed_access_session(userid, publicprincipalid, accesstoken, Some(refreshid)).toOption.get
+        val canonicalsessionid = ComponentFactory.sessionIdValue(accessid)
+
+        When("the canonical public session ID is authenticated")
+        val authenticated = ComponentFactory.authenticateSessionId(canonicalsessionid).toOption.get
+        val sessioncontext = authenticated.session.getOrElse(fail("authentication result is missing SessionContext"))
+
+        And("CML logout receives the generated context without an accessToken attribute")
+        val authenticatedctx = fixture.contextfor(
+          _security_context(
+            publicprincipalid,
+            withaccesstoken = false,
+            session = Some(sessioncontext)
+          )
+        )
+        val result = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService(
+            "User",
+            "logout",
+            properties = List(Property("userAccountId", userid.print, None))
+          )
+        )
+
+        Then("the canonical session is valid and CML revokes its persisted access session")
+        canonicalsessionid.length shouldBe 32
+        canonicalsessionid should fullyMatch regex "[0-9a-f]{32}".r
+        SessionId.create(canonicalsessionid).toOption should not be empty
+        authenticated.attributes.keySet should not contain "accessToken"
+        sessioncontext.attributes.keySet should not contain "accessToken"
+        result.toOption.isDefined shouldBe true
+
+        When("the persisted canonical access session is inspected")
+        val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
+        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        Then("the persisted canonical access session is revoked")
+        accessrecords.find(_.getString("id").contains(accessid.print)).flatMap(_.getString("revokedAt")) should not be empty
+      }
+
+      "authenticate the matching canonical session through the direct EntityStore path" in {
+        Given("two stored access sessions in a datastore that rejects access-session empty scans")
+        val datastore = new ScanRejectingAccessSessionDataStore(DataStore.inMemorySearchable())
+        val fixture = _fixture(datastore)
+        given ExecutionContext = fixture.executioncontext
+        val firstuserid = _user_account_id("canonical_first")
+        val seconduserid = _user_account_id("canonical_second")
+        _seed_user_account(firstuserid, "canonical_first", "canonical-first@example.com").toOption.isDefined shouldBe true
+        _seed_user_account(seconduserid, "canonical_second", "canonical-second@example.com").toOption.isDefined shouldBe true
+        val firstaccessid = _seed_access_session(firstuserid, "canonical_first", "canonical-first-token").toOption.get
+        val secondaccessid = _seed_access_session(seconduserid, "canonical_second", "canonical-second-token").toOption.get
+
+        When("the second entropy-only canonical session ID is authenticated")
+        val authenticated = ComponentFactory.authenticateSessionId(ComponentFactory.sessionIdValue(secondaccessid))
+
+        Then("the direct lookup selects only the matching session without an AccessSession empty scan")
+        authenticated.toOption.map(_.attributes.get("userAccountId")) shouldBe Some(Some(seconduserid.print))
+        ComponentFactory.sessionIdValue(firstaccessid) should not be ComponentFactory.sessionIdValue(secondaccessid)
+        datastore.accessSessionEmptySearches shouldBe 0
+      }
+
+      "accept legacy full EntityId session references for authentication and logout" in {
+        Given("a persisted access session addressed by its historical full EntityId")
+        val fixture = _fixture()
+        given ExecutionContext = fixture.executioncontext
+        val userid = _user_account_id("legacy_session")
+        _seed_user_account(userid, "legacy_session", "legacy-session@example.com").toOption.isDefined shouldBe true
+        val accessid = _seed_access_session(userid, "legacy_session", "legacy-session-token").toOption.get
+
+        When("the legacy reference is authenticated and then logged out")
+        val authenticated = ComponentFactory.authenticateSessionId(accessid.print)
+        val loggedout = ComponentFactory.logoutSessionId(accessid.print)
+
+        Then("both compatibility operations resolve the session before canonical-length validation")
+        accessid.print.length should be > SessionId.LENGTH_MAX
+        authenticated.toOption.map(_.attributes.get("userAccountId")) shouldBe Some(Some(userid.print))
+        loggedout.toOption.flatMap(_.sessionId) shouldBe Some(ComponentFactory.sessionIdValue(accessid))
+      }
+
+      "generate distinct purpose-scoped session IDs and bearer tokens" in {
+        Given("the active test ExecutionContext ID generator")
+        val fixture = _fixture()
+        given ExecutionContext = fixture.executioncontext
+
+        When("access and refresh session material is generated")
+        val firstaccessid = ComponentFactory.generateSessionEntityId(AccessSessionQuery.collectionId)
+        val secondaccessid = ComponentFactory.generateSessionEntityId(AccessSessionQuery.collectionId)
+        val accesstoken = ComponentFactory.generateToken("user-account.access-session-token")
+        val refreshtoken = ComponentFactory.generateToken("user-account.refresh-session-token")
+
+        Then("each generated public ID and bearer token has separate purpose-scoped entropy")
+        ComponentFactory.sessionIdValue(firstaccessid) should not be ComponentFactory.sessionIdValue(secondaccessid)
+        ComponentFactory.sessionIdValue(firstaccessid) should fullyMatch regex "[0-9a-f]{32}".r
+        ComponentFactory.sessionIdValue(secondaccessid) should fullyMatch regex "[0-9a-f]{32}".r
+        accesstoken should not be refreshtoken
+        accesstoken should fullyMatch regex "[0-9a-f]{32}".r
+        refreshtoken should fullyMatch regex "[0-9a-f]{32}".r
+      }
+
+      "logoutAll should revoke all session pairs for the account" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "logout_all_owner"
+        val userid = _user_account_id("logout_all")
+        val currentaccesstoken = "access-token-all-current"
+        val currentrefreshtoken = "refresh-token-all-current"
+        _seed_user_account(userid, ownerprincipalid, "logout-all@example.com").toOption.isDefined shouldBe true
+        val refreshid1 = _seed_refresh_session(userid, ownerprincipalid, currentrefreshtoken).toOption.get
+        _seed_access_session(userid, ownerprincipalid, currentaccesstoken, Some(refreshid1)).toOption.isDefined shouldBe true
+        _seed_refresh_session(userid, ownerprincipalid, "refresh-token-all-other").toOption.isDefined shouldBe true
+        _seed_access_session(userid, ownerprincipalid, "access-token-all-other", None).toOption.isDefined shouldBe true
+
+        val authenticatedctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          extraattributes = Map(
+            "accessToken" -> currentaccesstoken,
+            "refreshToken" -> currentrefreshtoken
+          )
+        )
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService(
+            "User",
+            "logoutAll",
+            properties = List(Property("userAccountId", userid.print, None))
+          )
+        )
+        Then("the logoutAll request succeeds")
+        result.toOption.isDefined shouldBe true
+
+        When("all persisted session pairs are inspected")
+        val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
+        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val activerefreshcount = refreshrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
+        Then("all session pairs are revoked")
+        activerefreshcount shouldBe 0
+
+        When("all persisted access sessions are inspected")
+        val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
+        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val activeaccesscount = accessrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
+        Then("all persisted access sessions are revoked")
+        activeaccesscount shouldBe 0
+      }
+
+      "rotate refresh token and issue a new token pair" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "refresh_owner"
+        val userid = _user_account_id("refresh_pair")
+        val refreshtoken = "refresh-token-owner"
+        _seed_user_account(userid, ownerprincipalid, "refresh@example.com").toOption.isDefined shouldBe true
+        val originalrefreshid = _seed_refresh_session(userid, ownerprincipalid, refreshtoken).toOption.get
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "refreshAccessToken",
+            properties = List(Property("refreshToken", refreshtoken, None))
+          )
+        )
+        withClue(result.fold(_.toString, _ => "success")) {
+          Then("the refresh request succeeds")
+          result.toOption.isDefined shouldBe true
+        }
+        When("the rotated token pair is inspected")
+        val response = result.toOption.get.asInstanceOf[RecordResponse].record
+        val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
+        val records = summon[ExecutionContext].dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val previous = records.find(_.getString("id").contains(originalrefreshid.print)).get
+        Then("the rotated token pair replaces the previous refresh state")
+        response.getString("accessToken") should not be empty
+        response.getString("refreshToken") should not be empty
+        response.getString("refreshToken") should not be Some(refreshtoken)
+        previous.getString("rotatedAt") should not be empty
+        previous.getString("successorSessionId") should not be empty
+        records.count(_.getString("userAccountId").contains(userid.print)) shouldBe 2
+      }
+
+      "detect refresh token reuse and revoke remaining sessions" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "refresh_reuse_owner"
+        val userid = _user_account_id("refresh_reuse")
+        val refreshtoken = "refresh-token-reuse"
+        _seed_user_account(userid, ownerprincipalid, "reuse@example.com").toOption.isDefined shouldBe true
+        _seed_refresh_session(userid, ownerprincipalid, refreshtoken).toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+
+        When("the behavior under test is executed")
+        val first = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "refreshAccessToken",
+            properties = List(Property("refreshToken", refreshtoken, None))
+          )
+        )
+        withClue(first.fold(_.toString, _ => "success")) {
+          Then("the first refresh succeeds")
+          first.toOption.isDefined shouldBe true
+        }
+
+        When("the same refresh token is reused")
+        val second = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "refreshAccessToken",
+            properties = List(Property("refreshToken", refreshtoken, None))
+          )
+        )
+        Then("the reused refresh token is rejected")
+        second.toOption.isDefined shouldBe false
+
+        When("the remaining persisted sessions are inspected")
+        val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
+        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val activerefreshcount = refreshrecords
+          .count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
+        Then("the reused token revokes the remaining sessions")
+        activerefreshcount shouldBe 0
+
+        When("the remaining persisted access sessions are inspected")
+        val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
+        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val activeaccesscount = accessrecords
+          .count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
+        Then("the access session is revoked as well")
+        activeaccesscount shouldBe 0
+      }
+
+    }
+    "debug authentication and runtime configuration" which {
+      "authenticate through authentication-provider local login and restore the same session id" in {
+        Given("an active account with local credentials and session-display preferences")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val userid = _user_account_id("provider_login")
+        _seed_user_account(userid, "provider_owner", "provider-login@example.com", locale = Some("ja-JP"), timezone = Some("Asia/Tokyo")).toOption.isDefined shouldBe true
+        _seed_credential(userid, "provider_owner", "secret").toOption.isDefined shouldBe true
+
+        When("the authentication provider performs local login")
+        val provider = component.authenticationProviders.head
+        val login = provider.login(AuthenticationRequest(Map(
+          "username" -> "provider-login@example.com",
+          "password" -> "secret"
+        )))
+
+        Then("the authentication provider login succeeds")
+        login.toOption.flatten should not be empty
+        When("the normalized login result is inspected")
+        val authenticated = login.toOption.flatten.get
+        val sessionid = authenticated.session.flatMap(_.sessionId).getOrElse(fail("session id missing"))
+        val refreshsessionid = authenticated.session.flatMap(_.refreshSessionId).getOrElse(fail("refresh session id missing"))
+        Then("the normalized result exposes a token-redacted access session linked to refresh state")
+        authenticated.attributes.get("accessToken") shouldBe empty
+        authenticated.attributes.get("refreshToken") shouldBe empty
+        authenticated.attributes.get("locale") shouldBe Some("ja-JP")
+        authenticated.attributes.get("timeZone") shouldBe Some("Asia/Tokyo")
+        authenticated.session.flatMap(_.tokenKind) shouldBe Some("access")
+        authenticated.session.flatMap(_.attributes.get("locale")) shouldBe Some("ja-JP")
+        authenticated.session.flatMap(_.attributes.get("timeZone")) shouldBe Some("Asia/Tokyo")
+
+        When("the persisted access and refresh sessions are inspected")
+        val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
+        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val accesssession = accessrecords.find(record =>
+          record.getAsC[EntityId]("id").toOption.flatten.exists(id => ComponentFactory.sessionIdValue(id) == sessionid)
+        ).getOrElse(fail("issued access session missing"))
+        Then("the persisted access and refresh sessions form one active pair for the account")
+        accesssession.getString("userAccountId") shouldBe Some(userid.print)
+        accesssession.getString("refreshSessionId").flatMap(EntityId.parse(_).toOption.map(ComponentFactory.sessionIdValue)) shouldBe Some(refreshsessionid)
+        accesssession.getString("revokedAt") shouldBe empty
+
+        When("the persisted refresh session is inspected")
+        val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
+        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val refreshsession = refreshrecords.find(record =>
+          record.getAsC[EntityId]("id").toOption.flatten.exists(id => ComponentFactory.sessionIdValue(id) == refreshsessionid)
+        ).getOrElse(fail("issued refresh session missing"))
+        Then("the persisted refresh session is active for the account")
+        refreshsession.getString("userAccountId") shouldBe Some(userid.print)
+        refreshsession.getString("revokedAt") shouldBe empty
+
+        When("the provider restores the access session by its standard session identifier")
+        val restored = provider.authenticate(AuthenticationRequest(Map(
+          "x-textus-session" -> sessionid
+        )))
+
+        Then("the restored result preserves the same linked session pair")
+        restored.toOption.flatten should not be empty
+        restored.toOption.flatten.get.principalId.value shouldBe userid.parts.entropy
+        restored.toOption.flatten.get.principalId.value.length should be <= 64
+        restored.toOption.flatten.get.attributes.get("userAccountId") shouldBe Some(userid.print)
+        restored.toOption.flatten.get.attributes.get("locale") shouldBe Some("ja-JP")
+        restored.toOption.flatten.get.attributes.get("timeZone") shouldBe Some("Asia/Tokyo")
+        restored.toOption.flatten.get.session.flatMap(_.sessionId) shouldBe Some(sessionid)
+        restored.toOption.flatten.get.session.flatMap(_.refreshSessionId) shouldBe Some(refreshsessionid)
+      }
+
+      "seed debug account only when debug auth is enabled" in {
+        Given("the scenario preconditions are established")
+        ComponentFactory.resetEphemeralSecurityStateForTest()
+        val component = _component(_debug_auth_nested_configuration(
+          seed = true,
+          autologin = false,
+          loginname = "debug-seed-test",
+          email = "debug-seed-test@example.com",
+          password = "debug-seed-password"
+        ))
+        given ExecutionContext = component.logic.executionContext()
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val login = provider.login(AuthenticationRequest(Map(
+          "username" -> "debug-seed-test",
+          "password" -> "debug-seed-password"
+        )))
+
+        Then("the expected behavior is observed")
+        login.toOption.flatten should not be empty
+        login.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-seed-test")
+        login.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
+      }
+
+      "seed debug account after collection bootstrap" in {
+        Given("the scenario preconditions are established")
+        ComponentFactory.resetEphemeralSecurityStateForTest()
+        val component = _bootstrapped_component(_debug_auth_nested_configuration(
+          seed = true,
+          autologin = false,
+          loginname = "debug-bootstrap-test",
+          email = "debug-bootstrap-test@example.com",
+          password = "debug-bootstrap-password"
+        ))
+        given ExecutionContext = component.logic.executionContext()
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val login = provider.login(AuthenticationRequest(Map(
+          "username" -> "debug-bootstrap-test",
+          "password" -> "debug-bootstrap-password"
+        )))
+
+        Then("the expected behavior is observed")
+        login.toOption.flatten should not be empty
+        login.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-bootstrap-test")
+      }
+
+      "keep an existing debug user credential unchanged" in {
+        Given("the scenario preconditions are established")
+        ComponentFactory.resetEphemeralSecurityStateForTest()
+        val component = _bootstrapped_component(_debug_auth_nested_configuration(
+          seed = true,
+          autologin = false,
+          loginname = "debug-existing-test",
+          email = "debug-existing-test@example.com",
+          password = "debug-new-password"
+        ))
+        given ExecutionContext = component.logic.executionContext()
+        val userid = _user_account_id("debug_existing")
+        _seed_user_account(
+          userid,
+          "debug_existing_owner",
+          "debug-existing-test@example.com",
+          loginname = Some("debug-existing-test")
+        ).toOption.isDefined shouldBe true
+        _seed_credential(userid, "debug_existing_owner", "debug-old-password").toOption.isDefined shouldBe true
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val oldlogin = provider.login(AuthenticationRequest(Map(
+          "username" -> "debug-existing-test",
+          "password" -> "debug-old-password"
+        )))
+        val newlogin = provider.login(AuthenticationRequest(Map(
+          "username" -> "debug-existing-test",
+          "password" -> "debug-new-password"
+        )))
+
+        Then("the expected behavior is observed")
+        oldlogin.toOption.flatten should not be empty
+        newlogin.toOption.flatten shouldBe empty
+      }
+
+      "keep test login disabled without debug auth configuration" in {
+        Given("the scenario preconditions are established")
+        ComponentFactory.resetEphemeralSecurityStateForTest()
+        val component = _component()
+        given ExecutionContext = component.logic.executionContext()
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val login = provider.login(AuthenticationRequest(Map(
+          "username" -> "test",
+          "password" -> "test"
+        )))
+
+        Then("the expected behavior is observed")
+        login.toOption.flatten shouldBe empty
+      }
+
+      "auto-login restores a real debug access session" in {
+        Given("the scenario preconditions are established")
+        ComponentFactory.resetEphemeralSecurityStateForTest()
+        val component = _component(_debug_auth_configuration(
+          seed = true,
+          autologin = true,
+          loginname = "debug-auto-test",
+          email = "debug-auto-test@example.com"
+        ))
+        given ExecutionContext = component.logic.executionContext()
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val current = provider.currentSession(AuthenticationRequest(Map.empty))
+
+        Then("the expected behavior is observed")
+        current.toOption.flatten should not be empty
+        current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-auto-test")
+        current.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
+      }
+
+      "auto-login is allowed in demo mode" in {
+        Given("the scenario preconditions are established")
+        ComponentFactory.resetEphemeralSecurityStateForTest()
+        val component = _component(_debug_auth_configuration(
+          seed = true,
+          autologin = true,
+          operationmode = "demo",
+          loginname = "demo",
+          email = "demo@example.com"
+        ))
+        given ExecutionContext = component.logic.executionContext()
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val current = provider.currentSession(AuthenticationRequest(Map.empty))
+
+        Then("the expected behavior is observed")
+        current.toOption.flatten should not be empty
+        current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("demo")
+        current.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
+      }
+
+      "auto-login restores a real debug access session after collection bootstrap" in {
+        Given("the scenario preconditions are established")
+        ComponentFactory.resetEphemeralSecurityStateForTest()
+        val component = _bootstrapped_component(_debug_auth_configuration(
+          seed = true,
+          autologin = true,
+          loginname = "debug-auto-bootstrap-test",
+          email = "debug-auto-bootstrap-test@example.com"
+        ))
+        given ExecutionContext = component.logic.executionContext()
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val current = provider.currentSession(AuthenticationRequest(Map.empty))
+
+        Then("the expected behavior is observed")
+        current.toOption.flatten should not be empty
+        current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-auto-bootstrap-test")
+        current.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
+      }
+
+      "auto-login recovers when a stale browser session cookie is present" in {
+        Given("the scenario preconditions are established")
+        ComponentFactory.resetEphemeralSecurityStateForTest()
+        val component = _component(_debug_auth_configuration(
+          seed = true,
+          autologin = true,
+          loginname = "debug-auto-stale-session-test",
+          email = "debug-auto-stale-session-test@example.com"
+        ))
+        given ExecutionContext = component.logic.executionContext()
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val current = provider.currentSession(AuthenticationRequest(Map(
+          "x-textus-session" -> "missing-session"
+        )))
+
+        Then("the expected behavior is observed")
+        current.toOption.flatten should not be empty
+        current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("debug-auto-stale-session-test")
+        current.toOption.flatten.get.session.flatMap(_.sessionId) should not be empty
+      }
+
+      "reject debug auth in production mode during component initialization" in {
+        Given("the scenario preconditions are established")
+        ComponentFactory.resetEphemeralSecurityStateForTest()
+
+        When("the behavior under test is executed")
+        val thrown = intercept[IllegalArgumentException] {
+          _component(_debug_auth_configuration(seed = true, autologin = false, operationmode = "production"))
+        }
+        Then("the expected behavior is observed")
+        thrown.getMessage should include ("textus.debug.auth.enabled")
+      }
+
+      "return authentication-provider local-login current session summary from session id" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val userid = _user_account_id("provider_current_session")
+        _seed_user_account(
+          userid,
+          "provider_owner",
+          "provider-current@example.com",
+          loginname = Some("provider-current-login")
+        ).toOption.isDefined shouldBe true
+        _seed_credential(userid, "provider_owner", "secret").toOption.isDefined shouldBe true
+
+        val provider = component.authenticationProviders.head
+        When("the behavior under test is executed")
+        val login = provider.login(AuthenticationRequest(Map(
+          "email" -> "provider-current@example.com",
+          "password" -> "secret"
+        )))
+        val sessionid = login.toOption.flatten.flatMap(_.session.flatMap(_.sessionId)).getOrElse(fail("session id missing"))
+
+        val current = provider.currentSession(AuthenticationRequest(Map(
+          "x-textus-session" -> sessionid
+        )))
+        Then("the expected behavior is observed")
+        current.toOption.flatten should not be empty
+        current.toOption.flatten.get.principalId.value shouldBe userid.parts.entropy
+        current.toOption.flatten.get.principalId.value.length should be <= 64
+        current.toOption.flatten.get.attributes.get("userAccountId") shouldBe Some(userid.print)
+        current.toOption.flatten.get.attributes.get("loginName") shouldBe Some("provider-current-login")
+        current.toOption.flatten.get.session.flatMap(_.sessionId) shouldBe Some(sessionid)
+      }
+
+      "revoke authentication-provider local-login session on logout so subsequent restore fails" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val userid = _user_account_id("provider_logout")
+        _seed_user_account(userid, "provider_owner", "provider-logout@example.com").toOption.isDefined shouldBe true
+        _seed_credential(userid, "provider_owner", "secret").toOption.isDefined shouldBe true
+
+        val provider = component.authenticationProviders.head
+        When("the behavior under test is executed")
+        val sessionid = provider.login(AuthenticationRequest(Map(
+          "email" -> "provider-logout@example.com",
+          "password" -> "secret"
+        ))).toOption.flatten.flatMap(_.session.flatMap(_.sessionId)).getOrElse(fail("session id missing"))
+
+        Then("the logout request preserves the current session identifier")
+        provider.logout(AuthenticationRequest(Map(
+          "x-textus-session" -> sessionid
+        ))).toOption.flatten.flatMap(_.sessionId) shouldBe Some(sessionid)
+
+        When("the revoked session is restored")
+        val restored = provider.authenticate(AuthenticationRequest(Map(
+          "x-textus-session" -> sessionid
+        )))
+        Then("the restored session is unavailable")
+        restored.toOption.flatten.isDefined shouldBe false
+      }
+
+      "treat invalid authentication-provider local-login session deterministically without throwing" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val result = provider.authenticate(AuthenticationRequest(Map(
+          "x-textus-session" -> "missing-session"
+        )))
+
+        Then("the expected behavior is observed")
+        result.toOption shouldBe Some(None)
+      }
+
+      "treat invalid authentication-provider local-login current session as anonymous" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val result = provider.currentSession(AuthenticationRequest(Map(
+          "x-textus-session" -> "missing-session"
+        )))
+
+        Then("the expected behavior is observed")
+        result.toOption shouldBe Some(None)
+      }
+
+      "treat missing stored authentication-provider local-login current session as anonymous" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val provider = component.authenticationProviders.head
+        val sessionid = _access_session_id("missing_stored_current_session").print
+
+        When("the behavior under test is executed")
+        val result = provider.currentSession(AuthenticationRequest(Map(
+          "x-textus-session" -> sessionid
+        )))
+
+        Then("the expected behavior is observed")
+        result.toOption shouldBe Some(None)
+      }
+
+      "treat invalid authentication-provider local-login logout as already cleared" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val provider = component.authenticationProviders.head
+
+        When("the behavior under test is executed")
+        val result = provider.logout(AuthenticationRequest(Map(
+          "x-textus-session" -> "missing-session"
+        )))
+
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+        result.toOption.flatten shouldBe empty
+      }
+
+      "rotate internal token state while preserving authentication-provider session id" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val userid = _user_account_id("provider_rotate")
+        _seed_user_account(userid, "provider_owner", "provider-rotate@example.com").toOption.isDefined shouldBe true
+        val refreshid = _seed_refresh_session(userid, "provider_owner", "refresh-token-provider").toOption.get
+        val accessid = _seed_access_session(userid, "provider_owner", "access-token-provider", Some(refreshid)).toOption.get
+
+        val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
+        val accessdsid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(accessid).toOption.get
+        val accessdatastore = summon[ExecutionContext].dataStoreSpace.dataStore(accesscid).toOption.get
+        accessdatastore.update(
+          accesscid,
+          accessdsid,
+          Record.dataAuto("expiresAt" -> "2026-04-01T00:00:00Z")
+        ).toOption.isDefined shouldBe true
+
+        val provider = component.authenticationProviders.head
+        val publicaccessid = ComponentFactory.sessionIdValue(accessid)
+        When("the behavior under test is executed")
+        val restored = provider.authenticate(AuthenticationRequest(Map(
+          "x-textus-session" -> publicaccessid
+        )))
+        Then("the provider restores the rotated session")
+        restored.toOption.flatten should not be empty
+        restored.toOption.flatten.get.session.flatMap(_.sessionId) shouldBe Some(publicaccessid)
+
+        When("the rotated session records are inspected")
+        val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
+        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val previous = refreshrecords.find(_.getString("id").contains(refreshid.print)).getOrElse(fail("previous refresh missing"))
+        Then("the rotated refresh state is persisted")
+        previous.getString("rotatedAt") should not be empty
+        previous.getString("successorSessionId") should not be empty
+
+        When("the rotated access record is inspected")
+        val rotatedaccess = accessdatastore.load(accesscid, accessdsid).toOption.flatten
+          .map(ComponentFactory.normalizeDataStoreRecord)
+          .getOrElse(fail("rotated access missing"))
+        Then("the rotated access record is active with a new refresh link")
+        rotatedaccess.getString("refreshSessionId") should not be Some(refreshid.print)
+        rotatedaccess.getString("revokedAt") shouldBe empty
+      }
+
+    }
+    "lookup, authorization, and verification lifecycle" which {
+      "persist login-like patch after raw entity lookup under owner context without access token" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_patch")
+        _seed_user_account(userid, ownerprincipalid, "integration@example.com").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        val action = ProbeEntityPatchAction(userid)
+        val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "persist current login-like typed load and working-set side effect path" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_workingset")
+        _seed_user_account(userid, ownerprincipalid, "integration@example.com").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        val action = ProbeWorkingSetUpsertAction(userid)
+        val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "persist login-like working-set put plus login-shaped response" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_shape")
+        _seed_user_account(userid, ownerprincipalid, "integration@example.com").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        val action = ProbeLoginWorkingSetOnlyAction(userid)
+        val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "persist combined login side effects outside the real login operation path" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_side_effects")
+        _seed_user_account(userid, ownerprincipalid, "integration@example.com").toOption.isDefined shouldBe true
+
+        val managerctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          privilege = SecurityContext.Privilege.ApplicationContentManager
+        )
+        val action = ProbeLoginSideEffectsAction(userid)
+        val call = action.createCall(ActionCall.Core(action, managerctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "keep working when only raw user lookup is included in a procedure probe action" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_probe_user_proc")
+        _seed_user_account(userid, ownerprincipalid, "integration-user-proc@example.com").toOption.isDefined shouldBe true
+        _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        val action = ProbeRawUserLookupProcedureAction("integration-user-proc@example.com")
+        val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "keep working when only raw user lookup is included in a probe action" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_probe_user_only")
+        _seed_user_account(userid, ownerprincipalid, "integration-user-only@example.com").toOption.isDefined shouldBe true
+        _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        val action = ProbeRawUserLookupLoginAction("integration-user-only@example.com")
+        val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "show recovered entity id from raw user lookup record" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_probe_id_compare")
+        _seed_user_account(userid, ownerprincipalid, "integration-id-compare@example.com").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        val action = ProbeCompareRecoveredUserIdAction(userid, "integration-id-compare@example.com")
+        val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "show raw user-account search records before typed lookup" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_probe_dump")
+        _seed_user_account(userid, ownerprincipalid, "integration-dump@example.com").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        val action = ProbeDumpRawUserRecordsAction("integration-dump@example.com")
+        val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "surface current duplicate failure when only typed user load is included in a probe action" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_probe_typed_load")
+        _seed_user_account(userid, ownerprincipalid, "integration-typed-load@example.com").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        val action = ProbeTypedUserLoadAction(userid)
+        val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "persist entity update in a raw lookup probe action under owner context without access token" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("login_probe_raw")
+        _seed_user_account(userid, ownerprincipalid, "integration-raw@example.com").toOption.isDefined shouldBe true
+        _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
+
+        val anonymousctx = _with_security(
+          fixture,
+          ownerprincipalid,
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+        val action = ProbeRawLookupLoginAction("integration-raw@example.com", "secret")
+        val call = action.createCall(ActionCall.Core(action, anonymousctx, Some(component), None))
+        When("the behavior under test is executed")
+        val result = component.actionEngine.execute(call)
+        Then("the expected behavior is observed")
+        result.toOption.isDefined shouldBe true
+      }
+
+      "persist verification updates through actual component operations" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val ownerprincipalid = "integration_owner"
+        val userid = _user_account_id("integration")
+        _seed_user_account(
+          userid,
+          ownerprincipalid,
+          "integration@example.com",
+          phonenumber = Some("+819012345678")
+        ).toOption.isDefined shouldBe true
+        _seed_credential(userid, ownerprincipalid, "secret").toOption.isDefined shouldBe true
+
+        val authenticatedctx = _with_security(fixture, userid.print)
+        ComponentFactory.addLoggedInUserForTest(userid)(using authenticatedctx).toOption.isDefined shouldBe true
+        When("email verification is executed")
+        val emailverification = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService(
+            "User",
+            "verifyMyEmail",
+            properties = List(
+              Property("proofToken", "email-proof", None)
+            )
+          )
+        )
+        Then("email verification succeeds")
+        emailverification.toOption.isDefined shouldBe true
+
+        When("phone verification is executed")
+        val phoneverification = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService(
+            "User",
+            "verifyMyPhone",
+            properties = List(
+              Property("phoneNumber", "+819012345678", None),
+              Property("proofToken", "phone-proof", None)
+            )
+          )
+        )
+        Then("phone verification succeeds")
+        phoneverification.toOption.isDefined shouldBe true
+
+        When("the verified account record is loaded")
+        val cid = fixture.executioncontext.entityStoreSpace.dataStoreCollection(userid).toOption.get
+        val dsid = fixture.executioncontext.entityStoreSpace.dataStoreEntryId(userid).toOption.get
+        val datastore = fixture.executioncontext.dataStoreSpace.dataStore(cid).toOption.get
+        val stored = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
+          Then("the expected behavior is observed")
+          stored.flatMap(_.getAny("emailVerifiedAt")) should not be empty
+          stored.flatMap(_.getAny("phoneVerifiedAt")) should not be empty
+          stored.flatMap(_.getString("phoneNumber")) shouldBe Some("+819012345678")
+          stored.flatMap(_.getAny("lastLoginAt")) shouldBe empty
+        }
+      }
+
+      "reject email verification when the current account email is already verified" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        val userid = _user_account_id("already_verified_email")
+        val ownerprincipalid = "already_verified_owner"
+        given ExecutionContext = fixture.contextfor(_security_context(ownerprincipalid))
+        _seed_user_account(
+          userid,
+          ownerprincipalid,
+          "already-verified-email@example.com",
+          emailverifiedat = Some(java.time.Instant.parse("2026-04-08T00:00:00Z"))
+        ).toOption.isDefined shouldBe true
+
+        val authenticatedctx = _with_security(fixture, userid.print)
+        ComponentFactory.addLoggedInUserForTest(userid)(using authenticatedctx).toOption.isDefined shouldBe true
+
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService(
+            "User",
+            "verifyMyEmail",
+            properties = List(
+              Property("proofToken", "email-proof", None)
+            )
+          )
+        )
+        Then("the expected behavior is observed")
+        result.toOption shouldBe empty
+        result.toString.toLowerCase(java.util.Locale.ROOT) should include("already verified")
+      }
+
+      "reject phone verification when the current account does not have a stored phone number" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        val userid = _user_account_id("missing_phone")
+        val ownerprincipalid = "missing_phone_owner"
+        given ExecutionContext = fixture.contextfor(_security_context(ownerprincipalid))
+        _seed_user_account(userid, ownerprincipalid, "missing-phone@example.com").toOption.isDefined shouldBe true
+
+        val authenticatedctx = _with_security(fixture, userid.print)
+        ComponentFactory.addLoggedInUserForTest(userid)(using authenticatedctx).toOption.isDefined shouldBe true
+
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService(
+            "User",
+            "verifyMyPhone",
+            properties = List(
+              Property("phoneNumber", "+819012345678", None),
+              Property("proofToken", "phone-proof", None)
+            )
+          )
+        )
+        Then("the expected behavior is observed")
+        result.toOption shouldBe empty
+        result.toString.toLowerCase(java.util.Locale.ROOT) should include("does not have an sms contact")
+      }
+
+      "reject phone verification when the requested phone number does not match the current account" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        val userid = _user_account_id("phone_mismatch")
+        val ownerprincipalid = "phone_mismatch_owner"
+        given ExecutionContext = fixture.contextfor(_security_context(ownerprincipalid))
+        _seed_user_account(
+          userid,
+          ownerprincipalid,
+          "phone-mismatch@example.com",
+          phonenumber = Some("+819000000000")
+        ).toOption.isDefined shouldBe true
+
+        val authenticatedctx = _with_security(fixture, userid.print)
+        ComponentFactory.addLoggedInUserForTest(userid)(using authenticatedctx).toOption.isDefined shouldBe true
+
+        When("the behavior under test is executed")
+        val result = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService(
+            "User",
+            "verifyMyPhone",
+            properties = List(
+              Property("phoneNumber", "+819012345678", None),
+              Property("proofToken", "phone-proof", None)
+            )
+          )
+        )
+        Then("the expected behavior is observed")
+        result.toOption shouldBe empty
+        result.toString.toLowerCase(java.util.Locale.ROOT) should include("does not match")
+      }
+
+      "persist suspension details through actual status update operations" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        val managerctx = _with_security(
+          fixture,
+          SecurityContext.Privilege.ApplicationContentManager.principalId.value,
+          privilege = SecurityContext.Privilege.ApplicationContentManager
+        )
+        given ExecutionContext = managerctx
+        val userid = _user_account_id("suspend_restore")
+        val accesstoken = "suspend-restore-access-token"
+        val refreshtoken = "suspend-restore-refresh-token"
+        _seed_user_account(userid, "integration_owner", "suspend-restore@example.com").toOption.isDefined shouldBe true
+        val refreshid = _seed_refresh_session(userid, "integration_owner", refreshtoken).toOption.get
+        _seed_access_session(userid, "integration_owner", accesstoken, Some(refreshid)).toOption.isDefined shouldBe true
+
+        When("the account is suspended")
+        val suspendresult = _execute_request(
+          component,
+          managerctx,
+          Request.ofService(
+            "Management",
+            "updateUserStatus",
+            properties = List(
+              Property("userAccountId", userid.print, None),
+              Property("status", "suspended", None),
+              Property("suspensionReason", "policy_violation", None)
+            )
+          )
+        )
+        Then("the suspension update succeeds")
+        suspendresult.toOption.isDefined shouldBe true
+
+        When("the suspended account record is inspected")
+        val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
+        val dsid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
+        val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
+        val suspended = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        val suspendedsummary = suspended.map(_.fields.map(f => f.key -> Option(f.value).map(_.toString).orNull).toVector)
+        Then("the suspended account reflects its suspension details")
+        withClue(s"suspended=${suspendedsummary}") {
+          suspended.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.suspended)
+          suspended.flatMap(_.getAny("suspendedAt")) should not be empty
+          suspended.flatMap(_.getString("suspendedBy")) shouldBe Some(SecurityContext.Privilege.ApplicationContentManager.principalId.value)
+          suspended.flatMap(_.getString("suspensionReason")) shouldBe Some("policy_violation")
+        }
+
+        When("suspended session tokens are authenticated")
+        val suspendedaccess = ComponentFactory.authenticateAccessToken(accesstoken)(using managerctx)
+        val suspendedrefresh = ComponentFactory.authenticateRefreshToken(refreshtoken)(using managerctx)
+        Then("suspended session tokens are rejected")
+        suspendedaccess.toOption shouldBe empty
+        suspendedrefresh.toOption shouldBe empty
+
+        When("the account is restored")
+        val restoreddispatch = _execute_request(
+          component,
+          managerctx,
+          Request.ofService(
+            "Management",
+            "updateUserStatus",
+            properties = List(
+              Property("userAccountId", userid.print, None),
+              Property("status", "registered", None)
+            )
+          )
+        )
+        Then("the restoration update succeeds")
+        restoreddispatch.toOption.isDefined shouldBe true
+
+        When("the restored account record is inspected")
+        val restored = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        val restoredsummary = restored.map(r =>
+          Vector(
+            "status" -> r.getAny("status").flatMap(x => Option(x).map(_.toString)).orNull,
+            "suspendedAt" -> r.getAny("suspendedAt").flatMap(x => Option(x).map(_.toString)).orNull,
+            "suspendedBy" -> r.getAny("suspendedBy").flatMap(x => Option(x).map(_.toString)).orNull,
+            "suspensionReason" -> r.getAny("suspensionReason").flatMap(x => Option(x).map(_.toString)).orNull
+          )
+        )
+        Then("restoring the account clears suspension details")
+        withClue(s"restored=${restoredsummary}") {
+          restored.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.registered)
+          restored.flatMap(_.getAny("suspendedAt")).forall(java.util.Objects.isNull) shouldBe true
+          restored.flatMap(_.getAny("suspendedBy")).forall(java.util.Objects.isNull) shouldBe true
+          restored.flatMap(_.getAny("suspensionReason")).forall(java.util.Objects.isNull) shouldBe true
+        }
       }
     }
 
-    "reject email verification when the current account email is already verified" in {
-      val fixture = _fixture()
-      val component = _component()
-      val userid = _user_account_id("already_verified_email")
-      val ownerprincipalid = "already_verified_owner"
-      given ExecutionContext = fixture.contextFor(_security_context(ownerprincipalid))
-      _seed_user_account(
-        userid,
-        ownerprincipalid,
-        "already-verified-email@example.com",
-        emailVerifiedAt = Some(java.time.Instant.parse("2026-04-08T00:00:00Z"))
-      ).toOption.isDefined shouldBe true
 
-      val authenticatedctx = _with_security(fixture, userid.print)
-      ComponentFactory.addLoggedInUserForTest(userid)(using authenticatedctx).toOption.isDefined shouldBe true
+    "password reset and two-factor authentication" which {
+      "request password reset without leaking account existence and confirm it with the issued token" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        val anonymousctx = _with_security(
+          fixture,
+          "password_reset_owner",
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
 
-      val result = _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService(
-          "User",
-          "verifyMyEmail",
-          properties = List(
-            Property("proofToken", "email-proof", None)
+        When("the account is registered")
+        val registered = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "register",
+            properties = List(
+              Property("name", "Reset User", None),
+              Property("title", "member", None),
+              Property("loginName", "reset-user", None),
+              Property("email", "reset-user@example.com", None),
+              Property("password", "secret", None)
+            )
           )
         )
-      )
-      result.toOption shouldBe empty
-      result.toString.toLowerCase(java.util.Locale.ROOT) should include("already verified")
-    }
+        Then("registration succeeds")
+        withClue(s"registered=$registered") {
+          registered.toOption.isDefined shouldBe true
+        }
 
-    "reject phone verification when the current account does not have a stored phone number" in {
-      val fixture = _fixture()
-      val component = _component()
-      val userid = _user_account_id("missing_phone")
-      val ownerprincipalid = "missing_phone_owner"
-      given ExecutionContext = fixture.contextFor(_security_context(ownerprincipalid))
-      _seed_user_account(userid, ownerprincipalid, "missing-phone@example.com").toOption.isDefined shouldBe true
-
-      val authenticatedctx = _with_security(fixture, userid.print)
-      ComponentFactory.addLoggedInUserForTest(userid)(using authenticatedctx).toOption.isDefined shouldBe true
-
-      val result = _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService(
-          "User",
-          "verifyMyPhone",
-          properties = List(
-            Property("phoneNumber", "+819012345678", None),
-            Property("proofToken", "phone-proof", None)
+        When("password reset requests are submitted")
+        val acceptedknown = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "requestPasswordReset",
+            properties = List(Property("email", "reset-user@example.com", None))
           )
         )
-      )
-      result.toOption shouldBe empty
-      result.toString.toLowerCase(java.util.Locale.ROOT) should include("does not have an sms contact")
-    }
-
-    "reject phone verification when the requested phone number does not match the current account" in {
-      val fixture = _fixture()
-      val component = _component()
-      val userid = _user_account_id("phone_mismatch")
-      val ownerprincipalid = "phone_mismatch_owner"
-      given ExecutionContext = fixture.contextFor(_security_context(ownerprincipalid))
-      _seed_user_account(
-        userid,
-        ownerprincipalid,
-        "phone-mismatch@example.com",
-        phoneNumber = Some("+819000000000")
-      ).toOption.isDefined shouldBe true
-
-      val authenticatedctx = _with_security(fixture, userid.print)
-      ComponentFactory.addLoggedInUserForTest(userid)(using authenticatedctx).toOption.isDefined shouldBe true
-
-      val result = _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService(
-          "User",
-          "verifyMyPhone",
-          properties = List(
-            Property("phoneNumber", "+819012345678", None),
-            Property("proofToken", "phone-proof", None)
+        val acceptedunknown = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "requestPasswordReset",
+            properties = List(Property("email", "missing@example.com", None))
           )
         )
-      )
-      result.toOption shouldBe empty
-      result.toString.toLowerCase(java.util.Locale.ROOT) should include("does not match")
-    }
+        val resetdelivery = MessageDeliveryStubComponent.deliveries.lastOption.getOrElse(fail("missing reset notification"))
+        val resettoken = resetdelivery.attributes.getOrElse("resetToken", fail("missing reset token"))
+        Then("both reset requests are accepted without leaking account existence")
+        acceptedknown.toOption.isDefined shouldBe true
+        acceptedunknown.toOption.isDefined shouldBe true
+        resetdelivery.recipient shouldBe "reset-user@example.com"
 
-    "persist suspension details through actual status update operations" in {
-      val fixture = _fixture()
-      val component = _component()
-      val managerctx = _with_security(
-        fixture,
-        SecurityContext.Privilege.ApplicationContentManager.principalId.value,
-        privilege = SecurityContext.Privilege.ApplicationContentManager
-      )
-      given ExecutionContext = managerctx
-      val userid = _user_account_id("suspend_restore")
-      val accesstoken = "suspend-restore-access-token"
-      val refreshtoken = "suspend-restore-refresh-token"
-      _seed_user_account(userid, "integration_owner", "suspend-restore@example.com").toOption.isDefined shouldBe true
-      val refreshid = _seed_refresh_session(userid, "integration_owner", refreshtoken).toOption.get
-      _seed_access_session(userid, "integration_owner", accesstoken, Some(refreshid)).toOption.isDefined shouldBe true
-
-      _execute_request(
-        component,
-        managerctx,
-        Request.ofService(
-          "Management",
-          "updateUserStatus",
-          properties = List(
-            Property("userAccountId", userid.print, None),
-            Property("status", "suspended", None),
-            Property("suspensionReason", "policy_violation", None)
+        When("the issued reset token is confirmed")
+        val confirm = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "confirmPasswordReset",
+            properties = List(
+              Property("token", resettoken, None),
+              Property("newPassword", "secret-2", None)
+            )
           )
         )
-      ).toOption.isDefined shouldBe true
+        Then("the password reset confirmation succeeds")
+        confirm.toOption.isDefined shouldBe true
 
-      val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
-      val dsid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
-      val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
-      val suspended = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
-      val suspendedsummary = suspended.map(_.fields.map(f => f.key -> Option(f.value).map(_.toString).orNull).toVector)
-      withClue(s"suspended=${suspendedsummary}") {
-        suspended.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.suspended)
-        suspended.flatMap(_.getAny("suspendedAt")) should not be empty
-        suspended.flatMap(_.getString("suspendedBy")) shouldBe Some(SecurityContext.Privilege.ApplicationContentManager.principalId.value)
-        suspended.flatMap(_.getString("suspensionReason")) shouldBe Some("policy_violation")
+        When("the old password is attempted")
+        val oldlogin = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "login",
+            properties = List(
+              Property("username", "reset-user", None),
+              Property("password", "secret", None)
+            )
+          )
+        )
+        Then("the old password is rejected")
+        oldlogin.isSuccess shouldBe false
+
+        When("the new password is used")
+        val newlogin = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "login",
+            properties = List(
+              Property("username", "reset-user", None),
+              Property("password", "secret-2", None)
+            )
+          )
+        )
+        Then("the new password succeeds")
+        newlogin.toOption.isDefined shouldBe true
       }
-      ComponentFactory.authenticateAccessToken(accesstoken)(using managerctx).toOption shouldBe empty
-      ComponentFactory.authenticateRefreshToken(refreshtoken)(using managerctx).toOption shouldBe empty
 
-      _execute_request(
-        component,
-        managerctx,
-        Request.ofService(
-          "Management",
-          "updateUserStatus",
-          properties = List(
-            Property("userAccountId", userid.print, None),
-            Property("status", "registered", None)
+      "enroll two factor and require challenge completion for subsequent login" in {
+        Given("the scenario preconditions are established")
+        val fixture = _fixture()
+        val component = _component()
+        val anonymousctx = _with_security(
+          fixture,
+          "two_factor_owner",
+          withaccesstoken = false,
+          extraattributes = Map("anonymous" -> "true")
+        )
+
+        When("the account is registered")
+        val registered = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "register",
+            properties = List(
+              Property("name", "Two Factor User", None),
+              Property("title", "member", None),
+              Property("loginName", "twofactor", None),
+              Property("email", "twofactor@example.com", None),
+              Property("password", "secret", None)
+            )
           )
         )
-      ).toOption.isDefined shouldBe true
+        Then("registration succeeds")
+        withClue(s"registered=$registered") {
+          registered.toOption.isDefined shouldBe true
+        }
 
-      val restored = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
-      val restoredsummary = restored.map(r =>
-        Vector(
-          "status" -> r.getAny("status").flatMap(x => Option(x).map(_.toString)).orNull,
-          "suspendedAt" -> r.getAny("suspendedAt").flatMap(x => Option(x).map(_.toString)).orNull,
-          "suspendedBy" -> r.getAny("suspendedBy").flatMap(x => Option(x).map(_.toString)).orNull,
-          "suspensionReason" -> r.getAny("suspensionReason").flatMap(x => Option(x).map(_.toString)).orNull
+        When("the account logs in before two-factor enrollment")
+        val loginbeforeenroll = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "login",
+            properties = List(
+              Property("username", "twofactor", None),
+              Property("password", "secret", None)
+            )
+          )
         )
-      )
-      withClue(s"restored=${restoredsummary}") {
-        restored.flatMap(_.getAsC[UserAccountStatus]("status").toOption.flatten) shouldBe Some(UserAccountStatus.registered)
-        restored.flatMap(_.getAny("suspendedAt")).forall(java.util.Objects.isNull) shouldBe true
-        restored.flatMap(_.getAny("suspendedBy")).forall(java.util.Objects.isNull) shouldBe true
-        restored.flatMap(_.getAny("suspensionReason")).forall(java.util.Objects.isNull) shouldBe true
+        Then("pre-enrollment login succeeds")
+        loginbeforeenroll.toOption.isDefined shouldBe true
+
+        When("the authenticated account context is prepared")
+        val loginrecord = loginbeforeenroll.toOption.get.asInstanceOf[RecordResponse].record
+        val userid = loginrecord.getAsC[EntityId]("userAccountId").toOption.flatten
+          .map(_.print)
+          .orElse(loginrecord.getString("userAccountId"))
+          .getOrElse(fail("missing user account id"))
+        val authenticatedctx = _with_security(fixture, "two_factor_owner", extraattributes = Map("userAccountId" -> userid))
+
+        When("two-factor enrollment is requested")
+        val enrolled = _execute_request(
+          component,
+          authenticatedctx,
+          Request.ofService("User", "enrollTwoFactor", properties = List(Property("userAccountId", userid, None)))
+        )
+        Then("enrollment succeeds and sends notification")
+        enrolled.toOption.isDefined shouldBe true
+        MessageDeliveryStubComponent.deliveries.lastOption.map(_.subject) shouldBe Some(Some("Two-factor authentication enabled"))
+
+        When("a subsequent login is challenged")
+        MessageDeliveryStubComponent.clearDeliveries()
+        val challenged = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "login",
+            properties = List(
+              Property("username", "twofactor", None),
+              Property("password", "secret", None)
+            )
+          )
+        )
+        Then("the login challenge is issued")
+        challenged.toOption.isDefined shouldBe true
+
+        When("the issued challenge is inspected")
+        val challengedrecord = challenged.toOption.get.asInstanceOf[RecordResponse].record
+        val challengeid = challengedrecord.getString("challengeId").getOrElse(fail("missing challenge id"))
+        val challengedelivery = MessageDeliveryStubComponent.deliveries.lastOption.getOrElse(fail("missing two-factor notification"))
+        val code = challengedelivery.attributes.getOrElse("code", fail("missing verification code"))
+        Then("the challenge requires the expected code")
+        challengedrecord.getBoolean("twoFactorRequired") shouldBe Some(true)
+        challengedelivery.recipient shouldBe "twofactor@example.com"
+
+        When("an invalid challenge code is submitted")
+        val invalid = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "verifyTwoFactorLogin",
+            properties = List(
+              Property("challengeId", challengeid, None),
+              Property("code", "000000", None)
+            )
+          )
+        )
+        Then("the invalid challenge code is rejected")
+        invalid.isSuccess shouldBe false
+
+        When("the valid challenge code is submitted")
+        val verified = _execute_request(
+          component,
+          anonymousctx,
+          Request.ofService(
+            "User",
+            "verifyTwoFactorLogin",
+            properties = List(
+              Property("challengeId", challengeid, None),
+              Property("code", code, None)
+            )
+          )
+        )
+        Then("the valid challenge code is accepted")
+        verified.toOption.isDefined shouldBe true
+        When("the verified access session is inspected")
+        val verifiedrecord = verified.toOption.get.asInstanceOf[RecordResponse].record
+        Then("the valid challenge code produces an access session")
+        verifiedrecord.getString("accessSessionId") should not be empty
       }
+
     }
   }
+  private final class ScanRejectingAccessSessionDataStore(delegate: SearchableDataStore) extends SearchableDataStore {
+    private var _access_session_empty_searches = 0
 
+    def accessSessionEmptySearches: Int = _access_session_empty_searches
 
-    "request password reset without leaking account existence and confirm it with the issued token" in {
-      val fixture = _fixture()
-      val component = _component()
-      val anonymousctx = _with_security(
-        fixture,
-        "password_reset_owner",
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
+    def isAccept(collection: DataStore.CollectionId): Boolean =
+      delegate.isAccept(collection)
 
-      val registered = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "register",
-          properties = List(
-            Property("name", "Reset User", None),
-            Property("title", "member", None),
-            Property("loginName", "reset-user", None),
-            Property("email", "reset-user@example.com", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      withClue(s"registered=$registered") {
-        registered.toOption.isDefined shouldBe true
-      }
+    def create(collection: DataStore.CollectionId, id: DataStore.EntryId, record: Record)(using ctx: ExecutionContext): org.goldenport.Consequence[Unit] =
+      delegate.create(collection, id, record)
 
-      val acceptedknown = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "requestPasswordReset",
-          properties = List(Property("email", "reset-user@example.com", None))
-        )
-      )
-      val acceptedunknown = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "requestPasswordReset",
-          properties = List(Property("email", "missing@example.com", None))
-        )
-      )
-      acceptedknown.toOption.isDefined shouldBe true
-      acceptedunknown.toOption.isDefined shouldBe true
-      val resetdelivery = MessageDeliveryStubComponent.deliveries.lastOption.getOrElse(fail("missing reset notification"))
-      resetdelivery.recipient shouldBe "reset-user@example.com"
-      val resettoken = resetdelivery.attributes.getOrElse("resetToken", fail("missing reset token"))
+    def load(collection: DataStore.CollectionId, id: DataStore.EntryId)(using ctx: ExecutionContext): org.goldenport.Consequence[Option[Record]] =
+      delegate.load(collection, id)
 
-      val confirm = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "confirmPasswordReset",
-          properties = List(
-            Property("token", resettoken, None),
-            Property("newPassword", "secret-2", None)
-          )
-        )
-      )
-      confirm.toOption.isDefined shouldBe true
+    def save(collection: DataStore.CollectionId, id: DataStore.EntryId, record: Record)(using ctx: ExecutionContext): org.goldenport.Consequence[Unit] =
+      delegate.save(collection, id, record)
 
-      val oldlogin = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "login",
-          properties = List(
-            Property("username", "reset-user", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      oldlogin.isSuccess shouldBe false
+    def update(collection: DataStore.CollectionId, id: DataStore.EntryId, changes: Record)(using ctx: ExecutionContext): org.goldenport.Consequence[Unit] =
+      delegate.update(collection, id, changes)
 
-      val newlogin = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "login",
-          properties = List(
-            Property("username", "reset-user", None),
-            Property("password", "secret-2", None)
-          )
-        )
-      )
-      newlogin.toOption.isDefined shouldBe true
-    }
+    def delete(collection: DataStore.CollectionId, id: DataStore.EntryId)(using ctx: ExecutionContext): org.goldenport.Consequence[Unit] =
+      delegate.delete(collection, id)
 
-    "enroll two factor and require challenge completion for subsequent login" in {
-      val fixture = _fixture()
-      val component = _component()
-      val anonymousctx = _with_security(
-        fixture,
-        "two_factor_owner",
-        withAccessToken = false,
-        extraAttributes = Map("anonymous" -> "true")
-      )
+    def search(collection: DataStore.CollectionId, directive: org.goldenport.cncf.datastore.QueryDirective): org.goldenport.Consequence[org.goldenport.cncf.datastore.SearchResult] =
+      if (collection == DataStore.CollectionId.EntityStore(AccessSessionQuery.collectionId) && directive.query == org.goldenport.cncf.datastore.Query.Empty) {
+        _access_session_empty_searches += 1
+        org.goldenport.Consequence.operationInvalid("access-session-empty-scan", "canonical session lookup must use the EntityStore direct path")
+      } else
+        delegate.search(collection, directive)
 
-      val registered = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "register",
-          properties = List(
-            Property("name", "Two Factor User", None),
-            Property("title", "member", None),
-            Property("loginName", "twofactor", None),
-            Property("email", "twofactor@example.com", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      withClue(s"registered=$registered") {
-        registered.toOption.isDefined shouldBe true
-      }
+    def prepare(tx: org.goldenport.cncf.unitofwork.TransactionContext): org.goldenport.cncf.unitofwork.PrepareResult =
+      delegate.prepare(tx)
 
-      val loginbeforeenroll = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "login",
-          properties = List(
-            Property("username", "twofactor", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      loginbeforeenroll.toOption.isDefined shouldBe true
-      val loginrecord = loginbeforeenroll.toOption.get.asInstanceOf[RecordResponse].record
-      val userid = loginrecord.getAsC[EntityId]("userAccountId").toOption.flatten
-        .map(_.print)
-        .orElse(loginrecord.getString("userAccountId"))
-        .getOrElse(fail("missing user account id"))
-      val authenticatedctx = _with_security(fixture, "two_factor_owner", extraAttributes = Map("userAccountId" -> userid))
+    def commit(tx: org.goldenport.cncf.unitofwork.TransactionContext): Unit =
+      delegate.commit(tx)
 
-      val enrolled = _execute_request(
-        component,
-        authenticatedctx,
-        Request.ofService("User", "enrollTwoFactor", properties = List(Property("userAccountId", userid, None)))
-      )
-      enrolled.toOption.isDefined shouldBe true
-      MessageDeliveryStubComponent.deliveries.lastOption.map(_.subject) shouldBe Some(Some("Two-factor authentication enabled"))
+    def abort(tx: org.goldenport.cncf.unitofwork.TransactionContext): Unit =
+      delegate.abort(tx)
+  }
 
-      MessageDeliveryStubComponent.clearDeliveries()
-      val challenged = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "login",
-          properties = List(
-            Property("username", "twofactor", None),
-            Property("password", "secret", None)
-          )
-        )
-      )
-      challenged.toOption.isDefined shouldBe true
-      val challengedrecord = challenged.toOption.get.asInstanceOf[RecordResponse].record
-      challengedrecord.getBoolean("twoFactorRequired") shouldBe Some(true)
-      val challengeid = challengedrecord.getString("challengeId").getOrElse(fail("missing challenge id"))
-      val challengedelivery = MessageDeliveryStubComponent.deliveries.lastOption.getOrElse(fail("missing two-factor notification"))
-      challengedelivery.recipient shouldBe "twofactor@example.com"
-      val code = challengedelivery.attributes.getOrElse("code", fail("missing verification code"))
-
-      val invalid = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "verifyTwoFactorLogin",
-          properties = List(
-            Property("challengeId", challengeid, None),
-            Property("code", "000000", None)
-          )
-        )
-      )
-      invalid.isSuccess shouldBe false
-
-      val verified = _execute_request(
-        component,
-        anonymousctx,
-        Request.ofService(
-          "User",
-          "verifyTwoFactorLogin",
-          properties = List(
-            Property("challengeId", challengeid, None),
-            Property("code", code, None)
-          )
-        )
-      )
-      verified.toOption.isDefined shouldBe true
-      val verifiedrecord = verified.toOption.get.asInstanceOf[RecordResponse].record
-      verifiedrecord.getString("accessSessionId") should not be empty
-    }
-
-  private def _fixture(): _Fixture = {
+  private def _fixture(): Fixture = {
     _fixture(DataStore.inMemorySearchable())
   }
 
-  private def _sqlite_fixture(): _Fixture = {
+  private def _sqlite_fixture(): Fixture = {
     _fixture(SqlDataStore.sqlite(":memory:", config = SqlDataStore.Config(normalizeColumnNames = true)))
   }
 
-  private def _fixture(datastore: DataStore): _Fixture = {
+  private def _fixture(datastore: DataStore): Fixture = {
     ComponentFactory.resetLoginWorkingSetForTest()
     ComponentFactory.resetEphemeralSecurityStateForTest()
     MessageDeliveryStubComponent.clearDeliveries()
@@ -1952,28 +2347,28 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       entitystore = Some(EntityStoreContext(entitystorespace))
     )
     val eventengine = org.goldenport.cncf.event.EventEngine.noop(DataStore.noop())
-    def build(security: SecurityContext): ExecutionContext = {
+    def _build_(security: SecurityContext): ExecutionContext = {
       lazy val context: ExecutionContext = ExecutionContext.withSecurityContext(
         ExecutionContext.withRuntimeContext(base, runtime),
         security
       )
       lazy val uow = new org.goldenport.cncf.unitofwork.UnitOfWork(context, eventengine, org.goldenport.cncf.unitofwork.CommitRecorder.noop)
       lazy val interpreter = new org.goldenport.cncf.unitofwork.UnitOfWorkInterpreter(uow)
-      lazy val idInterpreter = new (org.goldenport.cncf.unitofwork.UnitOfWorkOp ~> org.goldenport.Consequence) {
+      lazy val idinterpreter = new (org.goldenport.cncf.unitofwork.UnitOfWorkOp ~> org.goldenport.Consequence) {
         def apply[A](fa: org.goldenport.cncf.unitofwork.UnitOfWorkOp[A]) = org.goldenport.Consequence(interpreter.execute(fa))
       }
       lazy val runtime = new RuntimeContext(
         core = core,
         unitOfWorkSupplier = () => uow,
-        unitOfWorkInterpreterFn = idInterpreter,
-        commitAction = uowArg => { val _ = uowArg.commit(); () },
-        abortAction = uowArg => { val _ = uowArg.rollback(); () },
+        unitOfWorkInterpreterFn = idinterpreter,
+        commitAction = uowarg => { val _ = uowarg.commit(); () },
+        abortAction = uowarg => { val _ = uowarg.rollback(); () },
         disposeAction = _ => (),
         token = "textus-user-account-datastore-probe"
       )
       context
     }
-    _Fixture(build(_security_context("probe_principal")), build)
+    Fixture(_build_(_security_context("probe_principal")), _build_)
   }
 
   private def _execute_request(
@@ -1990,28 +2385,28 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     }
 
   private def _with_security(
-    fixture: _Fixture,
-    principalId: String,
-    withAccessToken: Boolean = true,
-    extraAttributes: Map[String, String] = Map.empty,
+    fixture: Fixture,
+    principalid: String,
+    withaccesstoken: Boolean = true,
+    extraattributes: Map[String, String] = Map.empty,
     privilege: SecurityContext.Privilege = SecurityContext.Privilege.User
   ): ExecutionContext =
-    fixture.contextFor(_security_context(principalId, withAccessToken, extraAttributes, privilege))
+    fixture.contextfor(_security_context(principalid, withaccesstoken, extraattributes, privilege))
 
   private def _security_context(
-    principalId: String,
-    withAccessToken: Boolean = true,
-    extraAttributes: Map[String, String] = Map.empty,
+    principalid: String,
+    withaccesstoken: Boolean = true,
+    extraattributes: Map[String, String] = Map.empty,
     privilege: SecurityContext.Privilege = SecurityContext.Privilege.User,
     session: Option[SessionContext] = None
   ): SecurityContext = {
     SecurityContext(
       principal = new Principal {
-        def id: PrincipalId = PrincipalId(principalId)
+        def id: PrincipalId = PrincipalId(principalid)
         def attributes: Map[String, String] =
           privilege.attributes ++
-            (if (withAccessToken) Map("accessToken" -> s"token-$principalId") else Map.empty) ++
-            extraAttributes
+            (if (withaccesstoken) Map("accessToken" -> s"token-$principalid") else Map.empty) ++
+            extraattributes
       },
       capabilities = privilege.capabilities,
       level = privilege.level,
@@ -2023,13 +2418,13 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     id: EntityId,
     ownerprincipalid: String,
     email: String,
-    loginName: Option[String] = None,
+    loginname: Option[String] = None,
     status: UserAccountStatus = UserAccountStatus.registered,
-    emailVerifiedAt: Option[java.time.Instant] = None,
-    phoneNumber: Option[String] = None,
-    phoneVerifiedAt: Option[java.time.Instant] = None,
+    emailverifiedat: Option[java.time.Instant] = None,
+    phonenumber: Option[String] = None,
+    phoneverifiedat: Option[java.time.Instant] = None,
     locale: Option[String] = None,
-    timeZone: Option[String] = None
+    timezone: Option[String] = None
   )(using ExecutionContext) = {
     val principal = ObjectId(Identifier(ownerprincipalid))
     val rights = SecurityAttributes.Rights(
@@ -2050,12 +2445,12 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       mediaAttributes = MediaAttributes(None, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
       contextualAttribute = ContextualAttributes(),
       email = EmailAddress.parse(email).TAKE,
-      loginName = loginName.map(UserAccountLoginName(_)),
-      emailVerifiedAt = emailVerifiedAt,
-      phoneNumber = phoneNumber.map(PhoneNumber.parse(_).TAKE),
+      loginName = loginname.map(UserAccountLoginName(_)),
+      emailVerifiedAt = emailverifiedat,
+      phoneNumber = phonenumber.map(PhoneNumber.parse(_).TAKE),
       locale = locale.map(java.util.Locale.forLanguageTag),
-      timeZone = timeZone.map(java.util.TimeZone.getTimeZone),
-      phoneVerifiedAt = phoneVerifiedAt,
+      timeZone = timezone.map(java.util.TimeZone.getTimeZone),
+      phoneVerifiedAt = phoneverifiedat,
       lastLoginAt = None,
       passwordChangedAt = None,
       suspendedAt = None,
@@ -2067,9 +2462,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
   }
 
   private def _stored_records(
-    collectionId: org.simplemodeling.model.datatype.EntityCollectionId
+    collectionid: org.simplemodeling.model.datatype.EntityCollectionId
   )(using ExecutionContext): Vector[Record] =
-    val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(collectionId).toOption.get
+    val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(collectionid).toOption.get
     summon[ExecutionContext]
       .dataStoreSpace
       .search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty))
@@ -2113,7 +2508,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     userid: EntityId,
     ownerprincipalid: String,
     token: String,
-    refreshSessionId: Option[EntityId] = None
+    refreshsessionid: Option[EntityId] = None
   )(using ExecutionContext) = {
     val sessionid = _access_session_id("access_session")
     val principal = ObjectId(Identifier(ownerprincipalid))
@@ -2135,7 +2530,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       mediaAttributes = MediaAttributes(None, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
       contextualAttribute = ContextualAttributes(),
       userAccountId = userid,
-      refreshSessionId = refreshSessionId.map(x => UserAccountSessionReference(x.print)),
+      refreshSessionId = refreshsessionid.map(x => UserAccountSessionReference(x.print)),
       tokenHash = UserAccountTokenHash(_password_hash(token)),
       issuedAt = java.time.Instant.parse("2026-04-09T00:00:00Z"),
       expiresAt = java.time.Instant.parse("2099-01-01T00:00:00Z"),
@@ -2242,23 +2637,23 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
   private def _credential_id(label: String): EntityId =
     _entity_id(org.simplemodeling.textus.useraccount.entity.query.Credential.collectionId, label)
 
-  private def _access_session_id(label: String): EntityId =
+  private def _access_session_id(label: String)(using ctx: ExecutionContext): EntityId =
     ComponentFactory.generateSessionEntityId(AccessSessionQuery.collectionId)
 
-  private def _refresh_session_id(label: String): EntityId =
+  private def _refresh_session_id(label: String)(using ctx: ExecutionContext): EntityId =
     ComponentFactory.generateSessionEntityId(RefreshSessionQuery.collectionId)
 
   private def _user_profile_id(label: String): EntityId =
     _entity_id(UserProfileQuery.collectionId, label)
 
   private def _entity_id(
-    collectionId: org.simplemodeling.model.datatype.EntityCollectionId,
+    collectionid: org.simplemodeling.model.datatype.EntityCollectionId,
     label: String
   ): EntityId =
     EntityId(
-      collectionId.major,
-      collectionId.minor,
-      collectionId,
+      collectionid.major,
+      collectionid.minor,
+      collectionid,
       entropy = Some(_id_entropy(label))
     )
 
@@ -2273,9 +2668,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     digest.digest(password.getBytes("UTF-8")).iterator.map(b => f"${b & 0xff}%02x").mkString
   }
 
-  private final case class _Fixture(
-    executionContext: ExecutionContext,
-    contextFor: SecurityContext => ExecutionContext
+  private final case class Fixture(
+    executioncontext: ExecutionContext,
+    contextfor: SecurityContext => ExecutionContext
   )
 
   private def _component(): Component = {
@@ -2326,13 +2721,13 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     ))
 
   private def _auth_profile_configuration(
-    localPasswordEnabled: Boolean,
-    federationEnabled: Boolean,
+    localpasswordenabled: Boolean,
+    federationenabled: Boolean,
     providers: String
   ): Configuration =
     Configuration(Map(
-      "textus.user-account.auth.local-password.enabled" -> ConfigurationValue.StringValue(localPasswordEnabled.toString),
-      "textus.user-account.auth.federation.enabled" -> ConfigurationValue.StringValue(federationEnabled.toString),
+      "textus.user-account.auth.local-password.enabled" -> ConfigurationValue.StringValue(localpasswordenabled.toString),
+      "textus.user-account.auth.federation.enabled" -> ConfigurationValue.StringValue(federationenabled.toString),
       "textus.user-account.auth.federation.providers" -> ConfigurationValue.StringValue(providers)
     ))
 
@@ -2366,7 +2761,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       ))
     ))
 
-  private final case class _ProbeUpdateAction(userid: EntityId) extends Action {
+  private final case class ProbeUpdateAction(userid: EntityId) extends Action {
     override def name: String = "probeDirectUpdate"
     override def request: Request =
       Request.ofService(
@@ -2375,10 +2770,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         properties = List(Property("userAccountId", userid.print, None))
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeUpdateActionCall(core, this)
+      ProbeUpdateActionCall(core, this)
   }
 
-  private final case class _ProbeEntityPatchAction(userid: EntityId) extends Action {
+  private final case class ProbeEntityPatchAction(userid: EntityId) extends Action {
     override def name: String = "probeEntityPatch"
     override def request: Request =
       Request.ofService(
@@ -2387,10 +2782,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         properties = List(Property("userAccountId", userid.print, None))
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeEntityPatchActionCall(core, this)
+      ProbeEntityPatchActionCall(core, this)
   }
 
-  private final case class _ProbeWorkingSetUpsertAction(userid: EntityId) extends Action {
+  private final case class ProbeWorkingSetUpsertAction(userid: EntityId) extends Action {
     override def name: String = "probeWorkingSetUpsert"
     override def request: Request =
       Request.ofService(
@@ -2399,10 +2794,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         properties = List(Property("userAccountId", userid.print, None))
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeWorkingSetUpsertActionCall(core, this)
+      ProbeWorkingSetUpsertActionCall(core, this)
   }
 
-  private final case class _ProbeLoginWorkingSetOnlyAction(
+  private final case class ProbeLoginWorkingSetOnlyAction(
     userid: EntityId
   ) extends Action {
     override def name: String = "probeLoginWorkingSetOnly"
@@ -2413,10 +2808,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         properties = List(Property("userAccountId", userid.print, None))
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeLoginWorkingSetOnlyActionCall(core, this)
+      ProbeLoginWorkingSetOnlyActionCall(core, this)
   }
 
-  private final case class _ProbeLoginSideEffectsAction(
+  private final case class ProbeLoginSideEffectsAction(
     userid: EntityId
   ) extends Action {
     override def name: String = "probeLoginSideEffects"
@@ -2427,11 +2822,11 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         properties = List(Property("userAccountId", userid.print, None))
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeLoginSideEffectsActionCall(core, this)
+      ProbeLoginSideEffectsActionCall(core, this)
   }
 
-  private final case class _ProbeCompareRecoveredUserIdAction(
-    expectedUserId: EntityId,
+  private final case class ProbeCompareRecoveredUserIdAction(
+    expecteduserid: EntityId,
     email: String
   ) extends Action {
     override def name: String = "probeCompareRecoveredUserId"
@@ -2440,15 +2835,15 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         "Probe",
         "probeCompareRecoveredUserId",
         properties = List(
-          Property("userAccountId", expectedUserId.print, None),
+          Property("userAccountId", expecteduserid.print, None),
           Property("email", email, None)
         )
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeCompareRecoveredUserIdActionCall(core, this)
+      ProbeCompareRecoveredUserIdActionCall(core, this)
   }
 
-  private final case class _ProbeDumpRawUserRecordsAction(
+  private final case class ProbeDumpRawUserRecordsAction(
     email: String
   ) extends Action {
     override def name: String = "probeDumpRawUserRecords"
@@ -2459,10 +2854,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         properties = List(Property("email", email, None))
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeDumpRawUserRecordsActionCall(core, this)
+      ProbeDumpRawUserRecordsActionCall(core, this)
   }
 
-  private final case class _ProbeTypedUserLoadAction(
+  private final case class ProbeTypedUserLoadAction(
     userid: EntityId
   ) extends Action {
     override def name: String = "probeTypedUserLoad"
@@ -2473,10 +2868,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         properties = List(Property("userAccountId", userid.print, None))
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeTypedUserLoadActionCall(core, this)
+      ProbeTypedUserLoadActionCall(core, this)
   }
 
-  private final case class _ProbeRawUserLookupProcedureAction(
+  private final case class ProbeRawUserLookupProcedureAction(
     email: String
   ) extends Action {
     override def name: String = "probeRawUserLookupProcedure"
@@ -2487,10 +2882,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         properties = List(Property("email", email, None))
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeRawUserLookupProcedureActionCall(core, this)
+      ProbeRawUserLookupProcedureActionCall(core, this)
   }
 
-  private final case class _ProbeRawUserLookupLoginAction(
+  private final case class ProbeRawUserLookupLoginAction(
     email: String
   ) extends Action {
     override def name: String = "probeRawUserLookupLogin"
@@ -2503,10 +2898,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         )
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeRawUserLookupLoginActionCall(core, this)
+      ProbeRawUserLookupLoginActionCall(core, this)
   }
 
-  private final case class _ProbeRawLookupLoginAction(
+  private final case class ProbeRawLookupLoginAction(
     email: String,
     password: String
   ) extends Action {
@@ -2521,12 +2916,12 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         )
       )
     override def createCall(core: ActionCall.Core): ActionCall =
-      _ProbeRawLookupLoginActionCall(core, this)
+      ProbeRawLookupLoginActionCall(core, this)
   }
 
-  private final case class _ProbeUpdateActionCall(
+  private final case class ProbeUpdateActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeUpdateAction
+    override val action: ProbeUpdateAction
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
@@ -2542,9 +2937,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     }
   }
 
-  private final case class _ProbeEntityPatchActionCall(
+  private final case class ProbeEntityPatchActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeEntityPatchAction
+    override val action: ProbeEntityPatchAction
   ) extends FunctionalActionCall
       with ActionCall.Core.Holder
       with org.goldenport.cncf.action.ActionCallFeaturePart {
@@ -2556,9 +2951,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         OperationResponse.void
   }
 
-  private final case class _ProbeWorkingSetUpsertActionCall(
+  private final case class ProbeWorkingSetUpsertActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeWorkingSetUpsertAction
+    override val action: ProbeWorkingSetUpsertAction
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
@@ -2576,9 +2971,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     }
   }
 
-  private final case class _ProbeLoginWorkingSetOnlyActionCall(
+  private final case class ProbeLoginWorkingSetOnlyActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeLoginWorkingSetOnlyAction
+    override val action: ProbeLoginWorkingSetOnlyAction
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
@@ -2603,9 +2998,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     }
   }
 
-  private final case class _ProbeLoginSideEffectsActionCall(
+  private final case class ProbeLoginSideEffectsActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeLoginSideEffectsAction
+    override val action: ProbeLoginSideEffectsAction
   ) extends FunctionalActionCall
       with ActionCall.Core.Holder
       with org.goldenport.cncf.action.ActionCallFeaturePart {
@@ -2638,9 +3033,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         )
   }
 
-  private final case class _ProbeCompareRecoveredUserIdActionCall(
+  private final case class ProbeCompareRecoveredUserIdActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeCompareRecoveredUserIdAction
+    override val action: ProbeCompareRecoveredUserIdAction
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
@@ -2648,14 +3043,14 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       val result = executionContext.dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).TAKE
       val record = result.records.toVector.map(ComponentFactory.normalizeDataStoreRecord).find(_.getString("email").contains(action.email)).get
       val recovered = record.getAsC[EntityId]("id").flatMap(x => org.goldenport.Consequence.successOrPropertyNotFound("id", x)).TAKE
-      println(s"EXPECTED-ID=${action.expectedUserId.print}")
+      println(s"EXPECTED-ID=${action.expecteduserid.print}")
       println(s"RECOVERED-ID=${recovered.print}")
-      println(s"EXPECTED-COLLECTION=${action.expectedUserId.collection}")
+      println(s"EXPECTED-COLLECTION=${action.expecteduserid.collection}")
       println(s"RECOVERED-COLLECTION=${recovered.collection}")
       org.goldenport.Consequence.success(
         OperationResponse.create(
           Record.data(
-            "expected" -> action.expectedUserId.print,
+            "expected" -> action.expecteduserid.print,
             "recovered" -> recovered.print
           )
         )
@@ -2663,9 +3058,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     }
   }
 
-  private final case class _ProbeDumpRawUserRecordsActionCall(
+  private final case class ProbeDumpRawUserRecordsActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeDumpRawUserRecordsAction
+    override val action: ProbeDumpRawUserRecordsAction
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
@@ -2683,9 +3078,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     }
   }
 
-  private final case class _ProbeTypedUserLoadActionCall(
+  private final case class ProbeTypedUserLoadActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeTypedUserLoadAction
+    override val action: ProbeTypedUserLoadAction
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
@@ -2706,9 +3101,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     }
   }
 
-  private final case class _ProbeRawUserLookupProcedureActionCall(
+  private final case class ProbeRawUserLookupProcedureActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeRawUserLookupProcedureAction
+    override val action: ProbeRawUserLookupProcedureAction
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
@@ -2733,9 +3128,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     }
   }
 
-  private final case class _ProbeRawUserLookupLoginActionCall(
+  private final case class ProbeRawUserLookupLoginActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeRawUserLookupLoginAction
+    override val action: ProbeRawUserLookupLoginAction
   ) extends FunctionalActionCall
       with ActionCall.Core.Holder
       with org.goldenport.cncf.action.ActionCallFeaturePart {
@@ -2765,9 +3160,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
           case None => org.goldenport.Consequence.entityNotFound(s"user account not found by email: $email")
       yield user
 
-    private def _raw_records(collectionId: org.simplemodeling.model.datatype.EntityCollectionId)(using ExecutionContext): org.goldenport.Consequence[Vector[Record]] =
+    private def _raw_records(collectionid: org.simplemodeling.model.datatype.EntityCollectionId)(using ExecutionContext): org.goldenport.Consequence[Vector[Record]] =
       for
-        cid <- executionContext.entityStoreSpace.dataStoreCollection(collectionId)
+        cid <- executionContext.entityStoreSpace.dataStoreCollection(collectionid)
         result <- executionContext.dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty))
       yield result.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
 
@@ -2775,9 +3170,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       record.getAsC[EntityId]("id").flatMap(x => org.goldenport.Consequence.successOrPropertyNotFound("id", x))
   }
 
-  private final case class _ProbeRawLookupLoginActionCall(
+  private final case class ProbeRawLookupLoginActionCall(
     core: ActionCall.Core,
-    override val action: _ProbeRawLookupLoginAction
+    override val action: ProbeRawLookupLoginAction
   ) extends FunctionalActionCall
       with ActionCall.Core.Holder
       with org.goldenport.cncf.action.ActionCallFeaturePart {
@@ -2828,14 +3223,14 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
     private def _raw_credential_by_user_and_password(
       userid: EntityId,
-      hashedPassword: String
+      hashedpassword: String
     )(using ExecutionContext): org.goldenport.Consequence[org.simplemodeling.textus.useraccount.entity.Credential] =
       for
         records <- _raw_records(org.simplemodeling.textus.useraccount.entity.query.Credential.collectionId)
         ids <- records
           .filter(r =>
             r.getString("userAccountId").contains(userid.print) &&
-              r.getString("passwordHash").contains(hashedPassword)
+              r.getString("passwordHash").contains(hashedpassword)
           )
           .traverse(_entity_id_of)
         credentials <- ids.traverse(id =>
@@ -2849,9 +3244,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
           case None => org.goldenport.Consequence.securityPermissionDenied("invalid credentials")
       yield credential
 
-    private def _raw_records(collectionId: org.simplemodeling.model.datatype.EntityCollectionId)(using ExecutionContext): org.goldenport.Consequence[Vector[Record]] =
+    private def _raw_records(collectionid: org.simplemodeling.model.datatype.EntityCollectionId)(using ExecutionContext): org.goldenport.Consequence[Vector[Record]] =
       for
-        cid <- executionContext.entityStoreSpace.dataStoreCollection(collectionId)
+        cid <- executionContext.entityStoreSpace.dataStoreCollection(collectionid)
         result <- executionContext.dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty))
       yield result.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
 

@@ -6,12 +6,12 @@ project:
   organization: org.textus
   scalaPackage: org.simplemodeling.textus.useraccount
   component:
-    name: textus-user-account
+    name: UserAccount
     className: UserAccount
     displayName: Textus User Account
     version: 0.6.0-SNAPSHOT
     config:
-      textus.server.default-port: "18000"
+      textus.server.default-port: "18001"
   summary: User account and authentication component for Textus applications.
   summary_i18n:
     ja: Textus アプリケーション向けの利用者アカウント・認証コンポーネントです。
@@ -23,9 +23,10 @@ project:
 
 build:
   scalaVersion: "3.3.8"
+  cozyVersion: "0.3.1-SNAPSHOT"
   dependencies:
     compile:
-      - "org.goldenport::goldenport-cncf:0.5.1-SNAPSHOT"
+      - "org.goldenport::goldenport-cncf:0.5.2-SNAPSHOT"
     test:
       - "org.scalatest::scalatest:3.2.19"
 
@@ -42,12 +43,10 @@ packaging:
       domain: user-account
     runtime:
       cncf:
-        minimum: "0.4.11"
+        minimum: "0.5.2-SNAPSHOT"
         excluded: []
         tested:
-          - "0.4.11"
-          - "0.4.12"
-          - "0.5.1-SNAPSHOT"
+          - "0.5.2-SNAPSHOT"
 
 warehouse:
   repository_artifacts:

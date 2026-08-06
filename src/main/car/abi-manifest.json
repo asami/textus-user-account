@@ -1,0 +1,860 @@
+{
+  "format" : "cozy.car.abi-manifest.v1",
+  "car" : {
+    "name" : "textus-user-account",
+    "version" : "0.6.0-SNAPSHOT"
+  },
+  "abi" : {
+    "version" : 1,
+    "exports" : {
+      "components" : [ {
+        "name" : "UserAccount"
+      } ],
+      "services" : [ {
+        "name" : "User"
+      }, {
+        "name" : "Management"
+      } ],
+      "operations" : [ {
+        "service" : "User",
+        "name" : "provisionalRegistration",
+        "kind" : "COMMAND",
+        "input" : "UserProvisionalRegistration",
+        "output" : "UserProvisionalRegistrationResult"
+      }, {
+        "service" : "User",
+        "name" : "register",
+        "kind" : "COMMAND",
+        "input" : "UserRegister",
+        "output" : "UserRegisterResult"
+      }, {
+        "service" : "User",
+        "name" : "promoteToFormalRegistration",
+        "kind" : "COMMAND",
+        "input" : "UserPromoteToFormalRegistration",
+        "output" : "UserPromoteToFormalRegistrationResult"
+      }, {
+        "service" : "User",
+        "name" : "login",
+        "kind" : "COMMAND",
+        "input" : "UserLogin",
+        "output" : "UserLoginResult"
+      }, {
+        "service" : "User",
+        "name" : "logout",
+        "kind" : "COMMAND",
+        "input" : "UserLogout",
+        "output" : "UserLogoutResult"
+      }, {
+        "service" : "User",
+        "name" : "logoutAll",
+        "kind" : "COMMAND",
+        "input" : "UserLogoutAll",
+        "output" : "UserLogoutResult"
+      }, {
+        "service" : "User",
+        "name" : "refreshAccessToken",
+        "kind" : "COMMAND",
+        "input" : "UserRefreshAccessToken",
+        "output" : "UserLoginResult"
+      }, {
+        "service" : "User",
+        "name" : "changePassword",
+        "kind" : "COMMAND",
+        "input" : "UserChangePassword",
+        "output" : "UserChangePasswordResult"
+      }, {
+        "service" : "User",
+        "name" : "verifyMyEmail",
+        "kind" : "COMMAND",
+        "input" : "UserVerifyMyEmail",
+        "output" : "UserVerifyMyEmailResult"
+      }, {
+        "service" : "User",
+        "name" : "verifyMyPhone",
+        "kind" : "COMMAND",
+        "input" : "UserVerifyMyPhone",
+        "output" : "UserVerifyMyPhoneResult"
+      }, {
+        "service" : "User",
+        "name" : "requestPasswordReset",
+        "kind" : "COMMAND",
+        "input" : "UserRequestPasswordReset",
+        "output" : "UserChangePasswordResult"
+      }, {
+        "service" : "User",
+        "name" : "confirmPasswordReset",
+        "kind" : "COMMAND",
+        "input" : "UserConfirmPasswordReset",
+        "output" : "UserChangePasswordResult"
+      }, {
+        "service" : "User",
+        "name" : "enrollTwoFactor",
+        "kind" : "COMMAND",
+        "input" : "UserEnrollTwoFactor",
+        "output" : "UserVerifyMyEmailResult"
+      }, {
+        "service" : "User",
+        "name" : "verifyTwoFactorLogin",
+        "kind" : "COMMAND",
+        "input" : "UserVerifyTwoFactorLogin",
+        "output" : "UserLoginResult"
+      }, {
+        "service" : "User",
+        "name" : "getMyAccount",
+        "kind" : "QUERY",
+        "input" : "UserGetMyAccount",
+        "output" : "UserAccountResult"
+      }, {
+        "service" : "User",
+        "name" : "lookupUserByLoginName",
+        "kind" : "QUERY",
+        "input" : "UserLookupByLoginName",
+        "output" : "UserAccountResult"
+      }, {
+        "service" : "Management",
+        "name" : "createUserAccount",
+        "kind" : "COMMAND",
+        "input" : "AdminCreateUserAccount",
+        "output" : "AdminCreateUserAccountResult"
+      }, {
+        "service" : "Management",
+        "name" : "updateUserStatus",
+        "kind" : "COMMAND",
+        "input" : "AdminUpdateUserStatus",
+        "output" : "AdminUpdateUserStatusResult"
+      }, {
+        "service" : "Management",
+        "name" : "deleteUserAccount",
+        "kind" : "COMMAND",
+        "input" : "AdminDeleteUserAccount",
+        "output" : "AdminDeleteUserAccountResult"
+      }, {
+        "service" : "Management",
+        "name" : "listUserAccounts",
+        "kind" : "QUERY",
+        "input" : "AdminListUserAccounts",
+        "output" : "AdminListUserAccountsResult"
+      } ],
+      "types" : [ {
+        "name" : "UserAccountLoginName",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountExternalSubjectId",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountFederationProvider",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountSuspendedBy",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountSuspensionReason",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountPasswordHash",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountSessionReference",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountTokenHash",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountClientId",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountDeviceInfo",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountUserAgent",
+        "kind" : "datatype",
+        "fields" : [ {
+          "name" : "value",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccountStatus",
+        "kind" : "powertype",
+        "fields" : [ ]
+      }, {
+        "name" : "UserProvisionalRegistration",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "identifier",
+          "type" : "token",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "password",
+          "type" : "password",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserRegister",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "name",
+          "type" : "name",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "title",
+          "type" : "title",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "loginName",
+          "type" : "UserAccountLoginName",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "email",
+          "type" : "email",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "password",
+          "type" : "password",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "locale",
+          "type" : "locale",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "timeZone",
+          "type" : "timezone",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      }, {
+        "name" : "UserPromoteToFormalRegistration",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "proofToken",
+          "type" : "token",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserLogin",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "identifier",
+          "type" : "token",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "password",
+          "type" : "password",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserVerifyTwoFactorLogin",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "challengeId",
+          "type" : "token",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "code",
+          "type" : "token",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserEnrollTwoFactor",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      }, {
+        "name" : "UserLogout",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      }, {
+        "name" : "UserLogoutAll",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      }, {
+        "name" : "UserChangePassword",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "currentPassword",
+          "type" : "password",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "newPassword",
+          "type" : "password",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserRequestPasswordReset",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "email",
+          "type" : "email",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserConfirmPasswordReset",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "token",
+          "type" : "token",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "newPassword",
+          "type" : "password",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserRefreshAccessToken",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "refreshToken",
+          "type" : "token",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserVerifyMyEmail",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "proofToken",
+          "type" : "token",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserVerifyMyPhone",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "phoneNumber",
+          "type" : "phone",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "proofToken",
+          "type" : "token",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "AdminCreateUserAccount",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "name",
+          "type" : "name",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "title",
+          "type" : "title",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "email",
+          "type" : "email",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "status",
+          "type" : "UserAccountStatus",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "password",
+          "type" : "password",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "AdminUpdateUserStatus",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "status",
+          "type" : "UserAccountStatus",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "suspensionReason",
+          "type" : "UserAccountSuspensionReason",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      }, {
+        "name" : "AdminDeleteUserAccount",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserGetMyAccount",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      }, {
+        "name" : "UserLookupByLoginName",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "loginName",
+          "type" : "UserAccountLoginName",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "AdminListUserAccounts",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "status",
+          "type" : "UserAccountStatus",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "email",
+          "type" : "email",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "offset",
+          "type" : "int",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "limit",
+          "type" : "int",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      }, {
+        "name" : "UserProvisionalRegistrationResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "UserRegisterResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "UserPromoteToFormalRegistrationResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "UserLoginResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "UserLogoutResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "UserChangePasswordResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "UserVerifyMyEmailResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "UserVerifyMyPhoneResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "UserAccountResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "AdminCreateUserAccountResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "AdminUpdateUserStatusResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "AdminDeleteUserAccountResult",
+        "kind" : "value",
+        "fields" : [ ]
+      }, {
+        "name" : "AdminListUserAccountsResult",
+        "kind" : "value",
+        "fields" : [ ]
+      } ],
+      "entities" : [ {
+        "name" : "SimpleEntity",
+        "fields" : [ {
+          "name" : "id",
+          "type" : "entityid",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "name",
+          "type" : "name",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "title",
+          "type" : "title",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserAccount",
+        "fields" : [ {
+          "name" : "email",
+          "type" : "email",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "loginName",
+          "type" : "UserAccountLoginName",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "emailVerifiedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "phoneNumber",
+          "type" : "phone",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "locale",
+          "type" : "locale",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "timeZone",
+          "type" : "timezone",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "phoneVerifiedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "lastLoginAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "passwordChangedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "suspendedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "suspendedBy",
+          "type" : "UserAccountSuspendedBy",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "suspensionReason",
+          "type" : "UserAccountSuspensionReason",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "status",
+          "type" : "UserAccountStatus",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "UserProfile",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "Credential",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "passwordHash",
+          "type" : "UserAccountPasswordHash",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "FederatedIdentity",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "provider",
+          "type" : "UserAccountFederationProvider",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "externalSubject",
+          "type" : "UserAccountExternalSubjectId",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "linkedAt",
+          "type" : "instant",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "lastAuthenticatedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "revokedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      }, {
+        "name" : "AccessSession",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "refreshSessionId",
+          "type" : "UserAccountSessionReference",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "tokenHash",
+          "type" : "UserAccountTokenHash",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "issuedAt",
+          "type" : "instant",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "expiresAt",
+          "type" : "instant",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "revokedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "lastAccessedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "clientId",
+          "type" : "UserAccountClientId",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "deviceInfo",
+          "type" : "UserAccountDeviceInfo",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "ipAddress",
+          "type" : "ip-address",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "userAgent",
+          "type" : "UserAccountUserAgent",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      }, {
+        "name" : "RefreshSession",
+        "fields" : [ {
+          "name" : "userAccountId",
+          "type" : "entityid",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "successorSessionId",
+          "type" : "UserAccountSessionReference",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "tokenHash",
+          "type" : "UserAccountTokenHash",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "issuedAt",
+          "type" : "instant",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "expiresAt",
+          "type" : "instant",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "revokedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "rotatedAt",
+          "type" : "instant",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "clientId",
+          "type" : "UserAccountClientId",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "deviceInfo",
+          "type" : "UserAccountDeviceInfo",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "ipAddress",
+          "type" : "ip-address",
+          "multiplicity" : "?",
+          "required" : false
+        }, {
+          "name" : "userAgent",
+          "type" : "UserAccountUserAgent",
+          "multiplicity" : "?",
+          "required" : false
+        } ]
+      } ]
+    },
+    "dependencies" : [ ]
+  }
+}
