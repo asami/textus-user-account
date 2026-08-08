@@ -1,7 +1,10 @@
 {
-  "name": "textus-user-account",
-  "version": "0.6.0-SNAPSHOT",
-  "component": "UserAccount",
+  "schemaVersion": 3,
+  "component": {
+    "namespace": "org.simplemodeling.textus",
+    "id": "UserAccount",
+    "version": "0.6.0-SNAPSHOT"
+  },
   "config": {
     "textus.server.default-port": "18001"
   }

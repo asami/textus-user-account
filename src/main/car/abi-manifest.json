@@ -1,14 +1,16 @@
 {
-  "format" : "cozy.car.abi-manifest.v1",
-  "car" : {
-    "name" : "textus-user-account",
+  "format" : "cozy.car.abi-manifest.v2",
+  "component" : {
+    "namespace" : "org.simplemodeling.textus",
+    "id" : "UserAccount",
     "version" : "0.6.0-SNAPSHOT"
   },
   "abi" : {
     "version" : 1,
     "exports" : {
       "components" : [ {
-        "name" : "UserAccount"
+        "namespace" : "org.simplemodeling.textus",
+        "id" : "UserAccount"
       } ],
       "services" : [ {
         "name" : "User"

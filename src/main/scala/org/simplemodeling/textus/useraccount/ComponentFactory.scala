@@ -44,7 +44,7 @@ import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => Acc
  *  version May.  9, 2026
  *  version Jun. 18, 2026
  *  version Jul. 22, 2026
- * @version Aug.  5, 2026
+ * @version Aug.  8, 2026
  * @author  ASAMI, Tomoharu
  */
 class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePlanProvider:
@@ -153,6 +153,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     new UserAccountComponent() {
       private val _debug_auth_working_set = new ComponentFactory.DebugAuthWorkingSet()
       private var _authentication_profile = AuthenticationProfile()
+
+      override def displayName: String = "Textus User Account"
 
       override protected def initialize_Component(params: ComponentInit): Unit =
         _authentication_profile = AuthenticationProfile.resolve(params.initializationParameters).TAKE

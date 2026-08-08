@@ -136,8 +136,9 @@ account lifecycle operations.
 
 ## Integration
 
-A consuming assembly includes the `textus-user-account` CAR and selects it as
-the human authentication provider. Applications then receive the authenticated
+A consuming assembly includes the `textus-user-account` CAR and selects its
+`org.simplemodeling.textus.UserAccount` component as the human authentication
+provider. Applications then receive the authenticated
 principal through the standard CNCF execution context; they do not call the
 component datastore directly.
 
@@ -158,9 +159,9 @@ context instead of reproducing account state or credential forms.
 
 Use the standard discovery surfaces after assembly startup:
 
-- `cncf command meta.help textus-user-account --format yaml` for CLI help;
-- `/help/textus-user-account` for component help;
-- `/man/textus-user-account` for this manual;
+- `cncf command meta.help org.simplemodeling.textus.UserAccount --format yaml` for CLI help;
+- `/help/org.simplemodeling.textus.UserAccount` for component help;
+- `/man/org.simplemodeling.textus.UserAccount` for this manual;
 - `/openapi.json` for the generated REST contract;
 - `/mcp` for the runtime MCP endpoint when enabled.
 

@@ -1,13 +1,10 @@
 project:
-  name: textus-user-account
+  namespace: org.simplemodeling.textus
+  id: UserAccount
   title: Textus User Account Component
   path: components/textus/user-account
   kind: car
-  organization: org.textus
-  scalaPackage: org.simplemodeling.textus.useraccount
   component:
-    name: UserAccount
-    className: UserAccount
     displayName: Textus User Account
     version: 0.6.0-SNAPSHOT
     config:
@@ -23,7 +20,7 @@ project:
 
 build:
   scalaVersion: "3.3.8"
-  cozyVersion: "0.3.1-SNAPSHOT"
+  cozyVersion: "0.3.2-SNAPSHOT"
   dependencies:
     compile:
       - "org.goldenport::goldenport-cncf:0.5.2-SNAPSHOT"

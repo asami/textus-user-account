@@ -37,10 +37,10 @@ then verify this minimal sequence in a non-production datastore:
 5. Call `User.logout` and confirm that the revoked session can no longer access
    the authenticated operation.
 
-Start with `cncf command meta.help textus-user-account --format yaml`, then use
+Start with `cncf command meta.help org.simplemodeling.textus.UserAccount --format yaml`, then use
 `/openapi.json` for the exact request representation supported by the running
 assembly. The public component manual is available at
-`/man/textus-user-account`.
+`/man/org.simplemodeling.textus.UserAccount`.
 
 ## Register and Sign In
 
