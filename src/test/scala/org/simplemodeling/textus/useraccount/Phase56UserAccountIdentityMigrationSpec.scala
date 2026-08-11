@@ -12,7 +12,7 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Aug.  8, 2026
- * @version Aug.  8, 2026
+ * @version Aug. 11, 2026
  * @author  ASAMI, Tomoharu
  */
 final class Phase56UserAccountIdentityMigrationSpec
@@ -37,14 +37,14 @@ final class Phase56UserAccountIdentityMigrationSpec
         val abi = parse(Files.readString(abipath)).fold(error => fail(error.message), identity)
         val component = _component()
 
-        Then("E1 project.yaml authors only the canonical namespace and local ID identity inputs")
+        Then("E1 project.yaml retains canonical namespace and local ID authority with compatible derived metadata")
         projecttext should include ("  namespace: org.simplemodeling.textus")
         projecttext should include ("  id: UserAccount")
-        projecttext should not include ("  name: textus-user-account")
         projecttext should not include ("  organization: org.textus")
-        projecttext should not include ("  scalaPackage:")
-        projecttext should not include ("    name: UserAccount")
-        projecttext should not include ("    className: UserAccount")
+        projecttext should include ("  name: textus-user-account")
+        projecttext should include ("  scalaPackage: org.simplemodeling.textus.useraccount")
+        projecttext should include ("    name: UserAccount")
+        projecttext should include ("    className: UserAccountComponent")
 
         And("E1 schema-3 source descriptor retains the same exact release coordinate")
         descriptors.map(_.schemaVersion) shouldBe Vector(Some(3))
