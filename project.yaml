@@ -10,7 +10,7 @@ project:
     name: UserAccount
     className: UserAccountComponent
     displayName: Textus User Account
-    version: 0.6.0-SNAPSHOT
+    version: 0.6.0
     config:
       textus.server.default-port: "18001"
   summary: User account and authentication component for Textus applications.
@@ -22,12 +22,15 @@ project:
       signup、signin、logout、アカウント状態、セッション、資格情報、
       プロファイル操作を再利用可能な CNCF コンポーネントとして提供します。
 
+cml:
+  source: "src/main/cozy/user-account.cml"
+
 build:
   scalaVersion: "3.3.8"
-  cozyVersion: "0.3.4-SNAPSHOT"
+  cozyVersion: "0.3.2.2"
   dependencies:
     compile:
-      - "org.goldenport::goldenport-cncf:0.5.2-SNAPSHOT"
+      - "org.goldenport::goldenport-cncf:0.5.2"
     test:
       - "org.scalatest::scalatest:3.2.19"
 
@@ -44,10 +47,10 @@ packaging:
       domain: user-account
     runtime:
       cncf:
-        minimum: "0.5.2-SNAPSHOT"
+        minimum: "0.5.2"
         excluded: []
         tested:
-          - "0.5.2-SNAPSHOT"
+          - "0.5.2"
 
 warehouse:
   repository_artifacts:

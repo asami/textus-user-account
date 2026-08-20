@@ -1,0 +1,27 @@
+schemaVersion: 2
+kind: car
+namespace: org.simplemodeling.textus
+id: UserAccount
+artifactId: textus-user-account
+recommended: 0.6.0
+latestStable: 0.6.0
+status: active
+aliases: []
+tags: []
+terms: []
+versions:
+  - version: 0.6.0
+    channel: stable
+    status: active
+    component: org.simplemodeling.textus.UserAccount
+    publishedAt: 2026-08-21T08:08:09.374277+09:00
+    file: repository/car/org/simplemodeling/textus/textus-user-account/0.6.0/textus-user-account-0.6.0.car
+    runtime:
+      cncf:
+        minimum: 0.5.2
+        excluded: []
+        tested:
+          - 0.5.2
+    checksum:
+      sha256: 982af06f552447143f3aef3af4ec24a3d33315bc4cbc453944554b59286b5d52
+    integrityKey: org.simplemodeling.textus:textus-user-account:0.6.0@sha256:982af06f552447143f3aef3af4ec24a3d33315bc4cbc453944554b59286b5d52
