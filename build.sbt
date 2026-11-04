@@ -23,6 +23,7 @@ lazy val root = project
     libraryDependencies ++= UserAccountProjectYamlBuild.dependencies(cozyProjectMetadata.value),
 
     cozyGeneratorBackend := "cozy",
+    cozyTargetDir := (Compile / sourceManaged).value / "scala",
     cozyDelegateProjectDir := None,
     cozyDelegateCommand := Seq(
       "cozy", "--runtime",

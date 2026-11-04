@@ -12,7 +12,8 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Oct. 31, 2026
- * @version Oct. 31, 2026
+ *  version Oct. 31, 2026
+ * @version Nov.  5, 2026
  */
 final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers with GivenWhenThen {
   "User Account development runtime compatibility" should {
@@ -49,7 +50,7 @@ final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers 
       }
     }
 
-    "retain generation provenance for the runtime pair that produced the component" in {
+    "retain generation provenance for the selected runtime pair and SimpleModeler backend" in {
       Given("ordinary generation has written its provenance for the authored CML")
       val path = Path.of("target/cozy/generation-provenance.json")
 
@@ -57,13 +58,11 @@ final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers 
       val provenance = parse(Files.readString(path)).fold(error => fail(error.message), identity)
       val cursor = provenance.hcursor
 
-      Then("the manifest identifies the selected runtime and actual generator inputs")
+      Then("the manifest identifies the selected runtime, SimpleModeler 1.1.27-SNAPSHOT backend and actual generator inputs")
       cursor.get[String]("schemaVersion") shouldBe Right("cozy.generation-provenance.v1")
       cursor.downField("target").get[String]("cncfVersion") shouldBe Right("0.5.3-SNAPSHOT")
       cursor.downField("generator").get[String]("cozyVersion") shouldBe Right("0.3.3-SNAPSHOT")
-      cursor.downField("generator").get[String]("simpleModelerBackendVersion").fold(
-        error => fail(error.message), version => version should not be empty
-      )
+      cursor.downField("generator").get[String]("simpleModelerBackendVersion") shouldBe Right("1.1.27-SNAPSHOT")
       cursor.downField("source").get[String]("identity") shouldBe Right("src/main/cozy/user-account.cml")
       val artifacts = cursor.downField("output").get[Vector[io.circe.Json]]("artifacts").fold(
         error => fail(error.message), identity
