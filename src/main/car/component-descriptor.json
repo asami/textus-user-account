@@ -3,7 +3,7 @@
   "component": {
     "namespace": "org.simplemodeling.textus",
     "id": "UserAccount",
-    "version": "0.6.0"
+    "version": "0.6.1-SNAPSHOT"
   },
   "config": {
     "textus.server.default-port": "18001"

@@ -22,6 +22,7 @@ import org.simplemodeling.model.directive.{Condition, Update}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
+import org.scalacheck.{Gen, Prop, Test}
 import org.simplemodeling.model.value.{AuditAttributes, ContentAttributes, ContextualAttributes, DescriptiveAttributes, LifecycleAttributes, MediaAttributes, NameAttributes, PublicationAttributes, ResourceAttributes, SecurityAttributes}
 import org.simplemodeling.textus.useraccount.entity.{UserAccount => UserAccountEntity}
 import org.simplemodeling.textus.useraccount.entity.create.{UserAccount => UserAccountCreateEntity}
@@ -32,7 +33,8 @@ import org.simplemodeling.textus.useraccount.datatype.{UserAccountLoginName, Use
 /*
  * @since   Apr.  6, 2026
  *  version Apr. 25, 2026
- * @version Aug.  5, 2026
+ *  version Aug.  5, 2026
+ * @version Oct. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -136,29 +138,35 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
 
     "enforce account lifecycle rules" which {
       "allow only declared lifecycle transitions" in {
-        Given("declared and undeclared source/target state pairs")
-        val declared = Vector(
+        Given("all account states and the complete declared lifecycle graph")
+        val states = Vector(
+          UserAccountStatus.provisional,
+          UserAccountStatus.registered,
+          UserAccountStatus.formal,
+          UserAccountStatus.suspended
+        )
+        val declared = Set(
           UserAccountStatus.provisional -> UserAccountStatus.formal,
           UserAccountStatus.provisional -> UserAccountStatus.suspended,
+          UserAccountStatus.registered -> UserAccountStatus.suspended,
+          UserAccountStatus.formal -> UserAccountStatus.suspended,
           UserAccountStatus.suspended -> UserAccountStatus.registered
         )
-        val undeclared = Vector(
-          UserAccountStatus.registered -> UserAccountStatus.formal,
-          UserAccountStatus.formal -> UserAccountStatus.registered,
-          UserAccountStatus.suspended -> UserAccountStatus.formal
-        )
 
-        When("each state pair is checked against the lifecycle policy")
-        val declaredresults = declared.map { case (from, to) =>
-          ComponentFactory.requireTransition(from, to).toOption.isDefined
+        When("every state pair and generated state pairs are checked against the native lifecycle policy")
+        val outcomes = for {
+          from <- states
+          to <- states
+        } yield ComponentFactory.requireTransition(from, to).isSuccess == declared.contains(from -> to)
+        val property = Prop.forAll(Gen.oneOf(states), Gen.oneOf(states)) { (from, to) =>
+          ComponentFactory.requireTransition(from, to).isSuccess == declared.contains(from -> to)
         }
-        val undeclaredresults = undeclared.map { case (from, to) =>
-          ComponentFactory.requireTransition(from, to).toOption.isDefined
-        }
+        val result = Test.check(Test.Parameters.default, property)
 
-        Then("declared transitions are accepted and undeclared transitions are rejected")
-        declaredresults shouldBe Vector(true, true, true)
-        undeclaredresults shouldBe Vector(false, false, false)
+        Then("exactly the five declared edges are accepted across all sixteen pairs and the property checks")
+        outcomes should have size 16
+        outcomes should contain only true
+        withClue(result.toString) { result.passed shouldBe true }
       }
 
       "allow authentication only for loginable states" in {

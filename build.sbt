@@ -24,9 +24,15 @@ lazy val root = project
 
     cozyGeneratorBackend := "cozy",
     cozyDelegateProjectDir := None,
-    cozyDelegateCommand := Seq("cozy"),
+    cozyDelegateCommand := Seq(
+      "cozy", "--runtime",
+      UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "build.cozyVersion")
+    ),
     scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked"),
-    cozyGenerationVersionOverrides += "generation.versions.cncf" -> "0.5.2",
+    cozyGenerationVersionOverrides ++= Map(
+      "generation.versions.cncf" -> UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "generation.versions.cncf"),
+      "generation.versions.cozy" -> UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "build.cozyVersion")
+    ),
     versionScheme := Some("early-semver"),
     Test / fork := false,
     cozyCarName := UserAccountProjectYamlBuild.carBaseName(projectIdentityEvidence.value),

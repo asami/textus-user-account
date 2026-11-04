@@ -10,7 +10,7 @@ project:
     name: UserAccount
     className: UserAccountComponent
     displayName: Textus User Account
-    version: 0.6.0
+    version: 0.6.1-SNAPSHOT
     config:
       textus.server.default-port: "18001"
   summary: User account and authentication component for Textus applications.
@@ -27,12 +27,17 @@ cml:
 
 build:
   scalaVersion: "3.3.8"
-  cozyVersion: "0.3.2.2"
+  cozyVersion: "0.3.3-SNAPSHOT"
   dependencies:
     compile:
-      - "org.goldenport::goldenport-cncf:0.5.2"
+      - "org.goldenport::goldenport-cncf:0.5.3-SNAPSHOT"
     test:
       - "org.scalatest::scalatest:3.2.19"
+      - "org.scalacheck::scalacheck:1.17.1"
+
+generation:
+  versions:
+    cncf: "0.5.3-SNAPSHOT"
 
 publication:
   source_manifest:
@@ -47,10 +52,10 @@ packaging:
       domain: user-account
     runtime:
       cncf:
-        minimum: "0.5.2"
+        minimum: "0.5.3-SNAPSHOT"
         excluded: []
         tested:
-          - "0.5.2"
+          - "0.5.3-SNAPSHOT"
 
 warehouse:
   repository_artifacts:
