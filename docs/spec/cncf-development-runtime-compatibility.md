@@ -1,7 +1,7 @@
 # User Account development runtime compatibility
 
 Status: development contract; execution and delivery evidence are recorded separately.
-Date: 2026-11-05.
+Date: 2026-11-06.
 
 ## Identity and generation contract
 
@@ -69,6 +69,35 @@ binding and closes only its acquired SQL resource, including nested calls,
 structured failures and thrown nonfatal exceptions. A borrowed prior binding
 remains usable. Body and cleanup failures retain their structured conclusions.
 No connection-limit increase or authorization cache substitutes for release.
+
+## Operation authorization and logout store binding
+
+Factory owner/manager and UserAccount Entity authorization run before the
+Action DSL binds its application store. These hooks must resolve the actual
+component application store for the duration of the native authorization and
+then restore the caller's binding. They reuse the authentication provider's
+caller-owned ComponentDataStore acquisition/release boundary: only the acquired
+SQL store is closed, once; a prior borrowed binding is never closed. Native
+Entity/owner/manager decisions and structured missing/denied results remain
+unchanged. An existing foreign account is denied, while a genuinely missing
+account stays not found, even when the caller's fallback store is empty.
+
+Public logout must bind the component application store before resolving the
+current user or directly loading the current access session. Its Action DSL
+binding retains normal action/subsystem ownership and restoration. This does
+not widen authorization or introduce a raw-store lookup fallback. Canonical
+entropy-only SessionId and historical full EntityId references resolve through
+the existing session loader; logout checks account association and active status
+and revokes exactly that access session plus its linked refresh session. Other
+session pairs remain active. No caller token/ID reconstruction or response-code
+translation substitutes for selecting the correct store.
+
+`UserAccountDataStoreUpdateSpec` includes separate fallback versus component SQL
+store fixtures at the factory/native operation boundaries. They specify self
+success, foreign denial, true missing results, unchanged manager policy,
+canonical/full-ID logout and exact pair revocation, with restored borrowed
+bindings. Existing repeated/nested authentication resource specifications remain
+required. Fixture authorship supplies no executed qualification evidence.
 
 ## Executable specification and delivery boundary
 

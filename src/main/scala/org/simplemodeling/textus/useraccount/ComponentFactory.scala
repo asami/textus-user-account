@@ -46,7 +46,7 @@ import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => Acc
  *  version Jun. 18, 2026
  *  version Jul. 22, 2026
  *  version Aug.  8, 2026
- * @version Nov.  5, 2026
+ * @version Nov.  6, 2026
  * @author  ASAMI, Tomoharu
  */
 class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePlanProvider:
@@ -61,7 +61,9 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
   ): Option[Consequence[Unit]] =
     access.policy.trim.toLowerCase(java.util.Locale.ROOT) match
       case "owner_or_manager" | "owner-or-manager" =>
-        Some(ComponentFactory.authorizeOwnerOrManagerUserAccount(action.request.toRecord, access)(using core.executionContext))
+        Some(_with_operation_application_datastore(core) {
+          ComponentFactory.authorizeOwnerOrManagerUserAccount(action.request.toRecord, access)(using core.executionContext)
+        })
       case "manager_only" | "manager-only" =>
         Some(OperationAccessPolicy.authorizeManagerOnly()(using core.executionContext))
       case _ => None
@@ -73,8 +75,19 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
   ): Option[Consequence[Unit]] =
     entityName.trim.toLowerCase(java.util.Locale.ROOT) match
       case "useraccount" | "user_account" =>
-        Some(ComponentFactory.authorizeUserAccountEntityOperation(action.name, action.request.toRecord, entityName)(using core.executionContext))
+        Some(_with_operation_application_datastore(core) {
+          ComponentFactory.authorizeUserAccountEntityOperation(action.name, action.request.toRecord, entityName)(using core.executionContext)
+        })
       case _ => None
+
+  // These factory hooks precede the Action DSL's application-store binding.
+  private def _with_operation_application_datastore[A](
+    core: ActionCall.Core
+  )(body: => Consequence[A]): Consequence[A] =
+    core.component match
+      case Some(component) =>
+        ComponentFactory._with_component_application_datastore(component)(body)(using core.executionContext)
+      case None => body
 
   override def authorizeUnitOfWork(
     authorization: UnitOfWorkAuthorization,
@@ -507,6 +520,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
         response
 
     protected final def logout(record: Record): ExecUowM[OperationResponse] =
+      // Bind before either direct current-user or access-session resolution.
+      ensure_component_application_datastore()
       for
         userid <- exec_from(_required_entity_id(record, List("userAccountId", "id")))
         _ <- _require_user_session(userid)

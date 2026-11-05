@@ -38,7 +38,7 @@ import java.security.MessageDigest
  *  version Jun. 18, 2026
  *  version Jul. 22, 2026
  *  version Aug.  5, 2026
- * @version Nov.  5, 2026
+ * @version Nov.  6, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -51,6 +51,107 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       org.simplemodeling.model.statemachine.PostStatus.default,
       org.simplemodeling.model.statemachine.Aliveness.default
     )
+
+  "Native operation component store binding" should {
+    "authorize against the persisted account before action execution while restoring the empty borrowed fallback" in {
+      _with_separate_application_store { (fixture, component, persisted) =>
+        given ExecutionContext = fixture.executioncontext
+        val space = summon[ExecutionContext].dataStoreSpace
+        val original = space.captureBinding()
+        val userid = _user_account_id("operation_store_owner")
+        val missingid = _user_account_id("operation_store_missing")
+        val principalid = userid.parts.entropy
+        Given("an account present only in the component SQL store, with a separate empty borrowed fallback")
+        val seedctx = _fixture(persisted).executioncontext
+        _seed_user_account(userid, principalid, "operation-store@example.com")(using seedctx).TAKE
+        val collection = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId).TAKE
+        val entry = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).TAKE
+        space.dataStore(collection).TAKE.load(collection, entry).TAKE shouldBe None
+        _stored_record(userid) shouldBe None
+        val factory = new ComponentFactory()
+        val policy = org.goldenport.cncf.operation.CmlOperationAccess("owner_or_manager", Some("UserAccount"), Some("userAccountId"))
+        val scenarios = Vector(
+          (_with_security(fixture, principalid, withaccesstoken = false), userid, Some(200)),
+          (_with_security(fixture, "another_owner", withaccesstoken = false), userid, Some(403)),
+          (_with_security(fixture, "another_owner", withaccesstoken = false), missingid, Some(404)),
+          (_with_security(fixture, SecurityContext.Privilege.ApplicationContentManager.principalId.value,
+            withaccesstoken = false, privilege = SecurityContext.Privilege.ApplicationContentManager), userid, Some(200)))
+        scenarios.foreach { (ctx, target, expected) =>
+          val request = Request.ofService("User", "getMyAccount", properties = List(Property("userAccountId", target.print, None)))
+          val action = component.logic.makeOperationRequest(request).TAKE.asInstanceOf[Action]
+          val core = ActionCall.Core(action, ctx, Some(component), None)
+          When("both native factory authorization entry points inspect the selected account")
+          val access = factory.authorizeOperationAccess(action, policy, core).get
+          val entity = factory.authorizeOperationEntity(action, "UserAccount", core).get
+          Then("self and manager remain allowed, foreign existing remains denied and true absence remains not found")
+          Vector(access, entity).foreach { result =>
+            result.fold(conclusion => Some(conclusion.status.webCode.code), _ => Some(200)) shouldBe expected
+          }
+          space.captureBinding() shouldBe original
+          space.dataStore(collection).TAKE.load(collection, entry).TAKE shouldBe None
+          if (expected.contains(403) || expected.contains(404)) {
+            When("the same query passes through the real public operation and ActionEngine")
+            val result = _execute_request(component, ctx, request)
+            Then("the pre-action authorization retains the same structured status")
+            result.fold(conclusion => Some(conclusion.status.webCode.code), _ => Some(200)) shouldBe expected
+            space.captureBinding() shouldBe original
+          }
+        }
+        When("the actual self query executes after factory authorization")
+        val selfctx = _with_security(fixture, principalid, withaccesstoken = false,
+          extraattributes = Map("userAccountId" -> userid.print))
+        val self = _execute_request(component, selfctx, Request.ofService("User", "getMyAccount"))
+        Then("the native Entity read succeeds from the configured component store and restores its caller")
+        self.toOption should not be empty
+        space.captureBinding() shouldBe original
+        persisted.load(collection, entry).TAKE should not be empty
+      }
+    }
+
+    "resolve canonical and historical current-session references in the application store and revoke only that pair" in {
+      Vector(false, true).foreach { historical =>
+        _with_separate_application_store { (fixture, component, persisted) =>
+          given ExecutionContext = fixture.executioncontext
+          val space = summon[ExecutionContext].dataStoreSpace
+          val original = space.captureBinding()
+          val userid = _user_account_id("operation_store_logout")
+          val principalid = userid.parts.entropy
+          Given("two persisted session pairs that are absent from the caller's empty borrowed fallback")
+          val seedctx = _fixture(persisted).executioncontext
+          _seed_user_account(userid, principalid, "operation-logout@example.com")(using seedctx).TAKE
+          val pairs = Vector("current", "other").map { label =>
+            val refresh = _seed_refresh_session(userid, principalid, "fixture-refresh-" + label)(using seedctx).TAKE
+            val access = _seed_access_session(userid, principalid, "fixture-access-" + label, Some(refresh))(using seedctx).TAKE
+            (access, refresh)
+          }
+          val current = pairs.head._1
+          val reference = if (historical) current.print else ComponentFactory.sessionIdValue(current)
+          val session = SessionContext(sessionId = Some(reference), tokenKind = Some("access"))
+          val ctx = fixture.contextfor(_security_context(principalid, withaccesstoken = false,
+            extraattributes = Map("userAccountId" -> userid.print), session = Some(session)))
+          When("public logout receives the original session reference without any access token")
+          val result = _execute_request(component, ctx, Request.ofService("User", "logout",
+            properties = List(Property("userAccountId", userid.print, None))))
+          Then("logout succeeds and restores the borrowed caller binding")
+          result.toOption should not be empty
+          space.captureBinding() shouldBe original
+          space.bindDataStore(persisted)
+          try {
+            val accesses = _stored_records(AccessSessionQuery.collectionId)
+            val refreshes = _stored_records(RefreshSessionQuery.collectionId)
+            And("only the current access and linked refresh are revoked; the other pair remains active")
+            accesses.find(_.getString("id").contains(current.print)).flatMap(_.getString("revokedAt")) should not be empty
+            refreshes.find(_.getString("id").contains(pairs.head._2.print)).flatMap(_.getString("revokedAt")) should not be empty
+            accesses.find(_.getString("id").contains(pairs.last._1.print)).get.getString("revokedAt") shouldBe None
+            refreshes.find(_.getString("id").contains(pairs.last._2.print)).get.getString("revokedAt") shouldBe None
+          } finally space.restoreBinding(original)
+          val collection = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).TAKE
+          val entry = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(current).TAKE
+          space.dataStore(collection).TAKE.load(collection, entry).TAKE shouldBe None
+        }
+      }
+    }
+  }
 
   "test-owned datastore" should {
     "direct datastore mutation" which {
@@ -2585,6 +2686,30 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
   private def _fixture(): Fixture = {
     _fixture(DataStore.inMemorySearchable())
+  }
+
+  private def _with_separate_application_store(body: (Fixture, Component, SqlDataStore) => Unit): Unit = {
+    val work = java.nio.file.Path.of("target", "user-account-operation-store-spec")
+    java.nio.file.Files.createDirectories(work)
+    val path = java.nio.file.Files.createTempFile(work, "application-", ".sqlite")
+    val persisted = SqlDataStore.sqlite(path.toAbsolutePath.toString, config = SqlDataStore.Config(normalizeColumnNames = true))
+    val fixture = _fixture(DataStore.inMemorySearchable())
+    val component = _component(Configuration(Map(
+      "textus.datastore.kind" -> ConfigurationValue.StringValue("sqlite"),
+      "textus.datastore.path" -> ConfigurationValue.StringValue(path.toAbsolutePath.toString),
+      "textus.datastore.sqlite.normalize-column-names" -> ConfigurationValue.StringValue("true"))))
+    val space = fixture.executioncontext.dataStoreSpace
+    val fallback = space.dataStore(DataStore.CollectionId.EntityStore(UserAccountQuery.collectionId)).TAKE
+    space.bindDataStore(fallback)
+    val original = space.captureBinding()
+    try body(fixture, component, persisted)
+    finally {
+      space.restoreBinding(original)
+      component.subsystem.foreach(_.shutdown())
+      persisted.closeC().TAKE
+      space.clearBoundDataStore()
+      java.nio.file.Files.deleteIfExists(path)
+    }
   }
 
   private def _sqlite_fixture(): Fixture = {
