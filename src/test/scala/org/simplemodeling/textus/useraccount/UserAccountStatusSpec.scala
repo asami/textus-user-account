@@ -9,13 +9,14 @@ import org.goldenport.cncf.entity.EntityQuery
 import org.goldenport.cncf.event.EventEngine
 import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentOrigin}
 import org.goldenport.cncf.cli.RunMode
-import org.goldenport.cncf.context.{ExecutionContext, Principal, PrincipalId, RuntimeContext, SecurityContext}
+import org.goldenport.cncf.context.{EntitySpaceContext, ExecutionContext, Principal, PrincipalId, RuntimeContext, SecurityContext}
 import org.goldenport.cncf.directive.Query
 import org.goldenport.cncf.path.AliasResolver
 import org.goldenport.cncf.subsystem.Subsystem
 import org.goldenport.cncf.unitofwork.{CommitRecorder, UnitOfWork, UnitOfWorkInterpreter, UnitOfWorkOp}
 import org.goldenport.protocol.{Property, Request}
 import org.goldenport.protocol.operation.OperationResponse
+import org.goldenport.record.Record
 import org.goldenport.datatype.{EmailAddress, Identifier, I18nTitle, Name, ObjectId, PhoneNumber}
 import org.simplemodeling.model.datatype.EntityId
 import org.simplemodeling.model.directive.{Condition, Update}
@@ -24,17 +25,18 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.scalacheck.{Gen, Prop, Test}
 import org.simplemodeling.model.value.{AuditAttributes, ContentAttributes, ContextualAttributes, DescriptiveAttributes, LifecycleAttributes, MediaAttributes, NameAttributes, PublicationAttributes, ResourceAttributes, SecurityAttributes}
-import org.simplemodeling.textus.useraccount.entity.{UserAccount => UserAccountEntity}
-import org.simplemodeling.textus.useraccount.entity.create.{UserAccount => UserAccountCreateEntity}
-import org.simplemodeling.textus.useraccount.entity.query.{UserAccount => UserAccountQuery}
+import org.simplemodeling.textus.useraccount.entity.{AccessSession => AccessSessionEntity, UserAccount => UserAccountEntity}
+import org.simplemodeling.textus.useraccount.entity.create.{AccessSession => AccessSessionCreateEntity, UserAccount => UserAccountCreateEntity}
+import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, UserAccount => UserAccountQuery}
 import org.simplemodeling.textus.useraccount.entity.create.UserAccount.given
-import org.simplemodeling.textus.useraccount.datatype.{UserAccountLoginName, UserAccountSuspendedBy, UserAccountSuspensionReason}
+import org.simplemodeling.textus.useraccount.datatype.{UserAccountLoginName, UserAccountSuspendedBy, UserAccountSuspensionReason, UserAccountTokenHash}
 
 /*
  * @since   Apr.  6, 2026
  *  version Apr. 25, 2026
  *  version Aug.  5, 2026
- * @version Oct. 31, 2026
+ *  version Oct. 31, 2026
+ * @version Nov.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -137,8 +139,8 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
     }
 
     "enforce account lifecycle rules" which {
-      "allow only declared lifecycle transitions" in {
-        Given("all account states and the complete declared lifecycle graph")
+      "allow declared lifecycle transitions and idempotent same-state updates" in {
+        Given("all account states, five declared state-changing edges and the native idempotent same-state policy")
         val states = Vector(
           UserAccountStatus.provisional,
           UserAccountStatus.registered,
@@ -157,13 +159,13 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
         val outcomes = for {
           from <- states
           to <- states
-        } yield ComponentFactory.requireTransition(from, to).isSuccess == declared.contains(from -> to)
+        } yield ComponentFactory.requireTransition(from, to).isSuccess == (from == to || declared.contains(from -> to))
         val property = Prop.forAll(Gen.oneOf(states), Gen.oneOf(states)) { (from, to) =>
-          ComponentFactory.requireTransition(from, to).isSuccess == declared.contains(from -> to)
+          ComponentFactory.requireTransition(from, to).isSuccess == (from == to || declared.contains(from -> to))
         }
         val result = Test.check(Test.Parameters.default, property)
 
-        Then("exactly the five declared edges are accepted across all sixteen pairs and the property checks")
+        Then("only the five state-changing edges and four idempotent identity pairs are admitted across all sixteen pairs and property checks")
         outcomes should have size 16
         outcomes should contain only true
         withClue(result.toString) { result.passed shouldBe true }
@@ -393,6 +395,58 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
       }
     }
 
+    "restore account identity from principal attributes" which {
+      "preserve the complete identity in canonical and historical principal references" in {
+        Given("a saved account identity and canonical and historical principal attributes")
+        val fixture = _runtime_fixture()
+        val expected = EntityId.restore(
+          "test", "legacy",
+          org.simplemodeling.model.datatype.EntityCollectionId("test", "legacy", "account"),
+          java.time.Instant.ofEpochMilli(123456789), "principal_1"
+        ).TAKE
+        val references = Vector(expected.print, "test-legacy-entity-account-123456789-principal_1")
+
+        When("each authenticated principal resolves its account identity")
+        val restored = references.map { reference =>
+          val context = _execution_context(fixture, _security_context(
+            "principal_1", SecurityContext.Privilege.User,
+            withaccesstoken = false, extraattributes = Map("userAccountId" -> reference)
+          ))
+          ComponentFactory.currentLoggedInUserId()(using context).toOption
+        }
+
+        Then("both representations preserve the collection, timestamp, entropy and account identity")
+        restored shouldBe Vector(Some(expected), Some(expected))
+      }
+
+      "reject malformed historical principal references without throwing or issuing a replacement identity" in {
+        Given("malformed labels, timestamp, entropy and trailing fields with no working-set account")
+        ComponentFactory.resetLoginWorkingSetForTest()
+        val fixture = _runtime_fixture()
+        val references = Vector(
+          "test-legacy-entity-account-not_a_timestamp-principal_1",
+          "test-legacy-entity-account-999999999999999999999999-principal_1",
+          "test-legacy-entity-1account-123456789-principal_1",
+          "1test-legacy-entity-account-123456789-principal_1",
+          "test-legacy-entity-account-123456789-principal_1-trailing",
+          "test-legacy-entity-account-123456789-principal.1",
+          "test-legacy-entity-account-123456789-"
+        )
+
+        When("each authenticated principal requests its account identity")
+        val restored = references.map { reference =>
+          val context = _execution_context(fixture, _security_context(
+            "principal_1", SecurityContext.Privilege.User,
+            withaccesstoken = false, extraattributes = Map("userAccountId" -> reference)
+          ))
+          ComponentFactory.currentLoggedInUserId()(using context)
+        }
+
+        Then("every malformed representation returns a structured failure")
+        restored.map(_.isSuccess) shouldBe Vector.fill(references.size)(false)
+      }
+    }
+
     "authorize direct action execution" which {
       "enforce anonymous-only authorization during direct action execution" in {
         Given("a component with anonymous and authenticated execution contexts")
@@ -436,45 +490,87 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
       }
 
       "enforce owner-or-manager authorization for logout during direct action execution" in {
-        Given("a seeded account and manager and anonymous execution contexts")
+        Given("a seeded account, a persisted active access session bound to the manager token, and an anonymous context")
         val component = _component()
-        val fixture = _runtime_fixture()
-        val userid = EntityId("test", "logout", UserAccountQuery.collectionId)
+        val fixture = _runtime_fixture(component)
+        val userid = _fixture_entity_id("test", "logout", UserAccountQuery.collectionId)
+        val token = "status-spec-logout-token"
         val managerctx = _execution_context(
           fixture,
-          _security_context("manager_principal", SecurityContext.Privilege.ApplicationContentManager)
+          _security_context("manager_principal", SecurityContext.Privilege.ApplicationContentManager,
+            extraattributes = Map("accessToken" -> token))
         )
         val anonymousctx = _execution_context(
           fixture,
           _security_context("anonymous", SecurityContext.Privilege.User, withaccesstoken = false, extraattributes = Map("anonymous" -> "true"))
         )
         given ExecutionContext = managerctx
+        managerctx.entitySpace.entityOption(UserAccountQuery.collectionId)
+          .flatMap(_.descriptor.revisionBinding) should not be empty
         _seed_user_account(userid, "logout_principal", "logout@example.com").toOption.isDefined shouldBe true
-        ComponentFactory.addLoggedInUserForTest(userid)(using managerctx).toOption.isDefined shouldBe true
+        _require_persisted_logout_account(userid, "before access-session creation")
+        val sessionid = _seed_access_session(userid, "manager_principal", token).TAKE
+        _require_persisted_logout_account(userid, "after access-session creation")
+        val initialsession = _stored_access_session(sessionid)
+        val initialentity = EntityStore.standard().load[AccessSessionEntity](sessionid).TAKE
+          .getOrElse(fail("the initial persisted access session is missing"))
+        initialentity.id shouldBe sessionid
+        initialentity.userAccountId shouldBe userid
+        initialentity.expiresAt shouldBe java.time.Instant.parse("2099-01-01T00:00:00Z")
+        initialentity.revokedAt shouldBe empty
+        val admission = ComponentFactory.addLoggedInUserForTest(userid)(using managerctx)
+        admission match {
+          case failure: Consequence.Failure[_] =>
+            fail(s"Logout fixture working-set admission failed: ${failure.conclusion}")
+          case _ =>
+            admission.toOption.isDefined shouldBe true
+        }
 
-        When("logout is executed from manager and anonymous contexts")
-        val managerresult = _execute(
-          component,
-          managerctx,
-          _dummy_action("User", "logout", "userAccountId" -> userid.print)
-        ).toOption.isDefined
+        val logoutaction = component.logic.makeOperationRequest(
+          _request("User", "logout", "userAccountId" -> userid.print)
+        ).TAKE match {
+          case action: org.goldenport.cncf.action.Action => action
+          case other => fail(s"Native logout did not resolve to an Action: ${other.getClass.getSimpleName}")
+        }
 
+        When("the anonymous context attempts logout against the active session")
         val anonymousresult = _execute(
           component,
           anonymousctx,
-          _dummy_action("User", "logout", "userAccountId" -> userid.print)
+          logoutaction
         ).toOption.isDefined
 
-        Then("the manager is authorized and the anonymous context is rejected")
-        managerresult shouldBe true
+        Then("anonymous logout is rejected without changing the persisted session")
         anonymousresult shouldBe false
+        _stored_access_session(sessionid) shouldBe initialsession
+
+        When("the manager logs out using the matching active access token")
+        val managerresult = _execute(
+          component,
+          managerctx,
+          logoutaction
+        )
+
+        Then("the manager succeeds and the persisted access session is revoked")
+        managerresult match {
+          case failure: Consequence.Failure[_] =>
+            fail(s"Public logout failed: ${failure.conclusion}".replace(token, "<redacted>"))
+          case _ =>
+            managerresult.toOption.isDefined shouldBe true
+        }
+        val revokedentity = EntityStore.standard().load[AccessSessionEntity](sessionid).TAKE
+          .getOrElse(fail("the persisted access session is missing after logout"))
+        revokedentity.id shouldBe sessionid
+        revokedentity.userAccountId shouldBe userid
+        revokedentity.expiresAt shouldBe initialentity.expiresAt
+        revokedentity.revokedAt should not be empty
       }
 
       "enforce owner-or-manager authorization for logoutAll during direct action execution" in {
         Given("a seeded account and manager and anonymous execution contexts")
         val component = _component()
         val fixture = _runtime_fixture()
-        val userid = EntityId("test", "logout_all", UserAccountQuery.collectionId)
+        val userid = _fixture_entity_id("test", "logout_all", UserAccountQuery.collectionId)
         val managerctx = _execution_context(
           fixture,
           _security_context("manager_principal", SecurityContext.Privilege.ApplicationContentManager)
@@ -508,7 +604,7 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
         Given("a seeded account and owner and other-user execution contexts")
         val component = _component()
         val fixture = _runtime_fixture()
-        val userid = EntityId("test", s"owner_${System.nanoTime}", UserAccountQuery.collectionId)
+        val userid = _fixture_entity_id("test", s"owner_${System.nanoTime}", UserAccountQuery.collectionId)
         val ownerctx = _execution_context(fixture, _security_context(userid.print, SecurityContext.Privilege.User))
         val otherctx = _execution_context(fixture, _security_context("other_principal", SecurityContext.Privilege.User))
         given ExecutionContext = ownerctx
@@ -553,11 +649,11 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
         Given("an account id with a stable public principal id")
         val fixture = _runtime_fixture()
         val publicprincipalid = s"public_owner_${System.nanoTime}"
-        val userid = EntityId(
+        val userid = _fixture_entity_id(
           UserAccountQuery.collectionId.major,
           UserAccountQuery.collectionId.minor,
           UserAccountQuery.collectionId,
-          entropy = Some(publicprincipalid)
+          entropy = publicprincipalid
         )
         val ownerctx = _execution_context(
           fixture,
@@ -603,7 +699,7 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
         Given("a seeded account and its owner execution context")
         val component = _component()
         val fixture = _runtime_fixture()
-        val userid = EntityId("test", s"verified_${System.nanoTime}", UserAccountQuery.collectionId)
+        val userid = _fixture_entity_id("test", s"verified_${System.nanoTime}", UserAccountQuery.collectionId)
         val ownerctx = _execution_context(fixture, _security_context(userid.print, SecurityContext.Privilege.User))
         given ExecutionContext = ownerctx
         _seed_user_account(userid, "verified_owner_principal", "verified@example.com").toOption.isDefined shouldBe true
@@ -671,6 +767,14 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
     }
   }
 
+  private def _fixture_entity_id(
+    major: String,
+    minor: String,
+    collectionid: org.simplemodeling.model.datatype.EntityCollectionId,
+    entropy: String = "fixture"
+  ): EntityId =
+    EntityId.bridgeFromParts(major, minor, collectionid, java.time.Instant.EPOCH, entropy).TAKE
+
   private def _request(
     service: String,
     operation: String,
@@ -709,6 +813,13 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
 
   private def _runtime_fixture(): RuntimeFixture =
     RuntimeFixture(ExecutionContext.create().scope.core)
+
+  private def _runtime_fixture(component: Component): RuntimeFixture =
+    // Native creation initializes the required revision through the generated
+    // component descriptor; a bare test EntitySpace has no revision binding.
+    RuntimeFixture(ExecutionContext.create().scope.core.copy(
+      entityspace = Some(EntitySpaceContext(component.entitySpace))
+    ))
 
   private def _execution_context(
     fixture: RuntimeFixture,
@@ -803,6 +914,72 @@ final class UserAccountStatusSpec extends AnyWordSpec with Matchers with GivenWh
       status = UserAccountStatus.registered
     )
     EntityStore.standard().create(entity).map(_ => ())
+  }
+
+  private def _require_persisted_logout_account(
+    userid: EntityId,
+    phase: String
+  )(using ExecutionContext): Unit =
+    EntityStore.standard().load[UserAccountEntity](userid) match {
+      case Consequence.Success(Some(user)) =>
+        withClue(s"Logout fixture account identity $phase: ") {
+          user.id shouldBe userid
+        }
+      case Consequence.Success(None) =>
+        fail(s"Logout fixture account is missing $phase")
+      case failure: Consequence.Failure[_] =>
+        fail(s"Logout fixture account restoration failed $phase: ${failure.conclusion}")
+    }
+
+  private def _seed_access_session(
+    userid: EntityId,
+    ownerprincipalid: String,
+    token: String
+  )(using ExecutionContext): Consequence[EntityId] = {
+    val sessionid = ComponentFactory.generateSessionEntityId(AccessSessionQuery.collectionId)
+    val principal = ObjectId(Identifier(ownerprincipalid))
+    val rights = SecurityAttributes.Rights(
+      SecurityAttributes.Rights.Permissions(read = true, write = true, execute = true),
+      SecurityAttributes.Rights.Permissions(read = true, write = false, execute = false),
+      SecurityAttributes.Rights.Permissions(read = true, write = false, execute = false)
+    )
+    val tokenhash = java.security.MessageDigest.getInstance("SHA-256")
+      .digest(token.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+      .map(b => f"${b & 0xff}%02x").mkString
+    val entity = AccessSessionCreateEntity(
+      id = Some(sessionid),
+      nameAttributes = NameAttributes.simple(Name("logout_access_session")),
+      descriptiveAttributes = DescriptiveAttributes.empty,
+      contentAttributes = ContentAttributes.empty,
+      lifecycleAttributes = _lifecycle_attributes,
+      publicationAttributes = PublicationAttributes(None, None, None, None, None),
+      securityAttributes = SecurityAttributes(principal, principal, rights, principal),
+      resourceAttributesInput = ResourceAttributes(),
+      auditAttributes = AuditAttributes(),
+      mediaAttributes = MediaAttributes(None, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
+      contextualAttribute = ContextualAttributes(),
+      userAccountId = userid,
+      refreshSessionId = None,
+      tokenHash = UserAccountTokenHash(tokenhash),
+      issuedAt = java.time.Instant.parse("2026-04-09T00:00:00Z"),
+      expiresAt = java.time.Instant.parse("2099-01-01T00:00:00Z"),
+      revokedAt = None,
+      lastAccessedAt = None,
+      clientId = None,
+      deviceInfo = None,
+      ipAddress = None,
+      userAgent = None
+    )
+    EntityStore.standard().create(entity).map(_ => sessionid)
+  }
+
+  private def _stored_access_session(sessionid: EntityId)(using ctx: ExecutionContext): Record = {
+    val stored = for {
+      cid <- ctx.entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId)
+      ds <- ctx.dataStoreSpace.dataStore(cid)
+      record <- ds.load(cid, DataStore.EntryId(sessionid))
+    } yield record
+    ComponentFactory.normalizeDataStoreRecord(stored.TAKE.getOrElse(fail("the persisted access session is missing")))
   }
 
   private def _dummy_action(

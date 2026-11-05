@@ -6,7 +6,7 @@ import org.goldenport.configuration.{Configuration, ConfigurationTrace, Configur
 import org.goldenport.cncf.action.{Action, ActionCall, FunctionalActionCall, ProcedureActionCall}
 import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentOrigin}
 import org.goldenport.cncf.component.builtin.messagedeliverystub.MessageDeliveryStubComponent
-import org.goldenport.cncf.context.{DataStoreContext, EntityStoreContext, ExecutionContext, Principal, PrincipalId, RuntimeContext, SecurityContext, SessionContext}
+import org.goldenport.cncf.context.{DataStoreContext, EntitySpaceContext, EntityStoreContext, ExecutionContext, Principal, PrincipalId, RuntimeContext, SecurityContext, SessionContext}
 import org.goldenport.cncf.security.{AuthenticationRequest, SessionId}
 import org.goldenport.cncf.datastore.{DataStore, DataStoreSpace, SearchableDataStore}
 import org.goldenport.cncf.datastore.sql.SqlDataStore
@@ -25,10 +25,10 @@ import org.simplemodeling.textus.useraccount.entity.create.{Credential => Creden
 import org.simplemodeling.textus.useraccount.entity.create.{UserProfile => UserProfileCreateEntity}
 import org.simplemodeling.textus.useraccount.entity.create.{UserAccount => UserAccountCreateEntity}
 import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, FederatedIdentity => FederatedIdentityQuery, RefreshSession => RefreshSessionQuery, UserAccount => UserAccountQuery, UserProfile => UserProfileQuery}
-import org.simplemodeling.textus.useraccount.entity.update.{UserAccount => UserAccountUpdateEntity}
+import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => AccessSessionUpdateEntity, FederatedIdentity => FederatedIdentityUpdateEntity, UserAccount => UserAccountUpdateEntity}
 import org.simplemodeling.textus.useraccount.entity.create.UserAccount.given
 import org.simplemodeling.textus.useraccount.datatype.{UserAccountLoginName, UserAccountPasswordHash, UserAccountSessionReference, UserAccountTokenHash}
-import org.goldenport.cncf.entity.EntityStore
+import org.goldenport.cncf.entity.{EntityPersistent, EntityPersistentUpdate, EntityQuery, EntityStore}
 import java.net.URI
 import java.security.MessageDigest
 
@@ -37,7 +37,8 @@ import java.security.MessageDigest
  *  version Apr. 25, 2026
  *  version Jun. 18, 2026
  *  version Jul. 22, 2026
- * @version Aug.  5, 2026
+ *  version Aug.  5, 2026
+ * @version Nov.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -140,7 +141,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         val revocation = identitystore.update(
           identitycollection,
           org.goldenport.cncf.datastore.DataStore.EntryId(linkedidentity.id),
-          Record.dataAuto("revokedAt" -> java.time.Instant.parse("2026-07-22T01:00:00Z"))
+          _native_changes(linkedidentity.id, FederatedIdentityUpdateEntity.createC(
+            Record.dataAuto("revokedAt" -> java.time.Instant.parse("2026-07-22T01:00:00Z"))
+          ).TAKE)
         )
         Then("the link revocation is persisted")
         revocation.toOption.isDefined shouldBe true
@@ -300,7 +303,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
         val dsid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
         val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
-        val stored = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        val stored = _stored_record(userid)
         withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
           Then("the patched record contains the typed change")
           stored.flatMap(_.getAny("emailVerifiedAt")) should not be empty
@@ -365,7 +368,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         When("the issued login result is inspected")
         val sessions = {
           val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-          summon[ExecutionContext].dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+          _stored_records(AccessSessionQuery.collectionId)
         }
         val response = result.toOption.get.asInstanceOf[RecordResponse].record
         val accesssessionid = response.getString("accessSessionId").getOrElse(fail("missing accessSessionId"))
@@ -824,7 +827,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("the persisted current session pairs are inspected")
         val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val refreshrecords = _stored_records(RefreshSessionQuery.collectionId)
         val revokedrefreshcount = refreshrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").nonEmpty)
         Then("only the current session pair is revoked")
         revokedrefreshcount shouldBe 1
@@ -833,7 +836,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("the persisted current access sessions are inspected")
         val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val accessrecords = _stored_records(AccessSessionQuery.collectionId)
         val revokedaccesscount = accessrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").nonEmpty)
         val activeaccesscount = accessrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
         Then("the current access session pair is revoked consistently")
@@ -887,7 +890,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("the persisted canonical access session is inspected")
         val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val accessrecords = _stored_records(AccessSessionQuery.collectionId)
         Then("the persisted canonical access session is revoked")
         accessrecords.find(_.getString("id").contains(accessid.print)).flatMap(_.getString("revokedAt")) should not be empty
       }
@@ -939,6 +942,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         When("access and refresh session material is generated")
         val firstaccessid = ComponentFactory.generateSessionEntityId(AccessSessionQuery.collectionId)
         val secondaccessid = ComponentFactory.generateSessionEntityId(AccessSessionQuery.collectionId)
+        val refreshid = ComponentFactory.generateSessionEntityId(RefreshSessionQuery.collectionId)
         val accesstoken = ComponentFactory.generateToken("user-account.access-session-token")
         val refreshtoken = ComponentFactory.generateToken("user-account.refresh-session-token")
 
@@ -946,6 +950,14 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         ComponentFactory.sessionIdValue(firstaccessid) should not be ComponentFactory.sessionIdValue(secondaccessid)
         ComponentFactory.sessionIdValue(firstaccessid) should fullyMatch regex "[0-9a-f]{32}".r
         ComponentFactory.sessionIdValue(secondaccessid) should fullyMatch regex "[0-9a-f]{32}".r
+        ComponentFactory.sessionIdValue(refreshid) should fullyMatch regex "[0-9a-f]{32}".r
+        firstaccessid.timestamp shouldBe Some(java.time.Instant.EPOCH)
+        secondaccessid.timestamp shouldBe Some(java.time.Instant.EPOCH)
+        refreshid.timestamp shouldBe Some(java.time.Instant.EPOCH)
+        firstaccessid.collection shouldBe AccessSessionQuery.collectionId
+        refreshid.collection shouldBe RefreshSessionQuery.collectionId
+        ComponentFactory.sessionIdValue(firstaccessid) shouldBe firstaccessid.entropy.get
+        ComponentFactory.sessionIdValue(refreshid) shouldBe refreshid.entropy.get
         accesstoken should not be refreshtoken
         accesstoken should fullyMatch regex "[0-9a-f]{32}".r
         refreshtoken should fullyMatch regex "[0-9a-f]{32}".r
@@ -989,14 +1001,14 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("all persisted session pairs are inspected")
         val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val refreshrecords = _stored_records(RefreshSessionQuery.collectionId)
         val activerefreshcount = refreshrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
         Then("all session pairs are revoked")
         activerefreshcount shouldBe 0
 
         When("all persisted access sessions are inspected")
         val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val accessrecords = _stored_records(AccessSessionQuery.collectionId)
         val activeaccesscount = accessrecords.count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
         Then("all persisted access sessions are revoked")
         activeaccesscount shouldBe 0
@@ -1036,7 +1048,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         When("the rotated token pair is inspected")
         val response = result.toOption.get.asInstanceOf[RecordResponse].record
         val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-        val records = summon[ExecutionContext].dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val records = _stored_records(RefreshSessionQuery.collectionId)
         val previous = records.find(_.getString("id").contains(originalrefreshid.print)).get
         Then("the rotated token pair replaces the previous refresh state")
         response.getString("accessToken") should not be empty
@@ -1095,7 +1107,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("the remaining persisted sessions are inspected")
         val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val refreshrecords = _stored_records(RefreshSessionQuery.collectionId)
         val activerefreshcount = refreshrecords
           .count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
         Then("the reused token revokes the remaining sessions")
@@ -1103,7 +1115,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("the remaining persisted access sessions are inspected")
         val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val accessrecords = _stored_records(AccessSessionQuery.collectionId)
         val activeaccesscount = accessrecords
           .count(r => r.getString("userAccountId").contains(userid.print) && r.getString("revokedAt").isEmpty)
         Then("the access session is revoked as well")
@@ -1145,7 +1157,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("the persisted access and refresh sessions are inspected")
         val accesscid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId).toOption.get
-        val accessrecords = summon[ExecutionContext].dataStoreSpace.search(accesscid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val accessrecords = _stored_records(AccessSessionQuery.collectionId)
         val accesssession = accessrecords.find(record =>
           record.getAsC[EntityId]("id").toOption.flatten.exists(id => ComponentFactory.sessionIdValue(id) == sessionid)
         ).getOrElse(fail("issued access session missing"))
@@ -1156,7 +1168,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("the persisted refresh session is inspected")
         val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val refreshrecords = _stored_records(RefreshSessionQuery.collectionId)
         val refreshsession = refreshrecords.find(record =>
           record.getAsC[EntityId]("id").toOption.flatten.exists(id => ComponentFactory.sessionIdValue(id) == refreshsessionid)
         ).getOrElse(fail("issued refresh session missing"))
@@ -1526,7 +1538,9 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         accessdatastore.update(
           accesscid,
           accessdsid,
-          Record.dataAuto("expiresAt" -> "2026-04-01T00:00:00Z")
+          _native_changes(accessid, AccessSessionUpdateEntity.createC(
+            Record.dataAuto("expiresAt" -> "2026-04-01T00:00:00Z")
+          ).TAKE)
         ).toOption.isDefined shouldBe true
 
         val provider = component.authenticationProviders.head
@@ -1541,15 +1555,14 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("the rotated session records are inspected")
         val refreshcid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId).toOption.get
-        val refreshrecords = summon[ExecutionContext].dataStoreSpace.search(refreshcid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).toOption.get.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+        val refreshrecords = _stored_records(RefreshSessionQuery.collectionId)
         val previous = refreshrecords.find(_.getString("id").contains(refreshid.print)).getOrElse(fail("previous refresh missing"))
         Then("the rotated refresh state is persisted")
         previous.getString("rotatedAt") should not be empty
         previous.getString("successorSessionId") should not be empty
 
         When("the rotated access record is inspected")
-        val rotatedaccess = accessdatastore.load(accesscid, accessdsid).toOption.flatten
-          .map(ComponentFactory.normalizeDataStoreRecord)
+        val rotatedaccess = _stored_record(accessid)
           .getOrElse(fail("rotated access missing"))
         Then("the rotated access record is active with a new refresh link")
         rotatedaccess.getString("refreshSessionId") should not be Some(refreshid.print)
@@ -1842,7 +1855,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         val cid = fixture.executioncontext.entityStoreSpace.dataStoreCollection(userid).toOption.get
         val dsid = fixture.executioncontext.entityStoreSpace.dataStoreEntryId(userid).toOption.get
         val datastore = fixture.executioncontext.dataStoreSpace.dataStore(cid).toOption.get
-        val stored = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        val stored = _stored_record(userid)
         withClue(s"stored=${stored.map(_.fields.map(f => f.key -> f.value).toVector)}") {
           Then("the expected behavior is observed")
           stored.flatMap(_.getAny("emailVerifiedAt")) should not be empty
@@ -1989,7 +2002,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(userid).toOption.get
         val dsid = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).toOption.get
         val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(cid).toOption.get
-        val suspended = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        val suspended = _stored_record(userid)
         val suspendedsummary = suspended.map(_.fields.map(f => f.key -> Option(f.value).map(_.toString).orNull).toVector)
         Then("the suspended account reflects its suspension details")
         withClue(s"suspended=${suspendedsummary}") {
@@ -2023,7 +2036,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         restoreddispatch.toOption.isDefined shouldBe true
 
         When("the restored account record is inspected")
-        val restored = datastore.load(cid, dsid).toOption.flatten.map(ComponentFactory.normalizeDataStoreRecord)
+        val restored = _stored_record(userid)
         val restoredsummary = restored.map(r =>
           Vector(
             "status" -> r.getAny("status").flatMap(x => Option(x).map(_.toString)).orNull,
@@ -2344,7 +2357,8 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       parent = None,
       observabilityContext = base.observability,
       datastore = Some(DataStoreContext(datastorespace)),
-      entitystore = Some(EntityStoreContext(entitystorespace))
+      entitystore = Some(EntityStoreContext(entitystorespace)),
+      entityspace = Some(EntitySpaceContext(_bootstrapped_component(Configuration.empty).entitySpace))
     )
     val eventengine = org.goldenport.cncf.event.EventEngine.noop(DataStore.noop())
     def _build_(security: SecurityContext): ExecutionContext = {
@@ -2461,18 +2475,56 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     EntityStore.standard().create(entity).map(_ => ())
   }
 
+  private def _native_records[A](
+    collectionid: org.simplemodeling.model.datatype.EntityCollectionId
+  )(using persistent: EntityPersistent[A], ctx: ExecutionContext): Vector[Record] =
+    EntityStore.standard()
+      .searchInternal[A](EntityQuery(collectionid, org.goldenport.cncf.directive.Query(Record.empty)))
+      .TAKE.data.map(persistent.toRecord)
+
+  private def _native_record[A](id: EntityId)(using persistent: EntityPersistent[A], ctx: ExecutionContext): Option[Record] =
+    EntityStore.standard().load[A](id).TAKE.map(persistent.toRecord)
+
   private def _stored_records(
     collectionid: org.simplemodeling.model.datatype.EntityCollectionId
   )(using ExecutionContext): Vector[Record] =
-    val cid = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(collectionid).toOption.get
-    summon[ExecutionContext]
-      .dataStoreSpace
-      .search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty))
-      .toOption
-      .get
-      .records
-      .toVector
-      .map(ComponentFactory.normalizeDataStoreRecord)
+    if (collectionid == org.simplemodeling.textus.useraccount.entity.UserAccount.collectionId)
+      _native_records[org.simplemodeling.textus.useraccount.entity.UserAccount](collectionid)
+    else if (collectionid == org.simplemodeling.textus.useraccount.entity.Credential.collectionId)
+      _native_records[org.simplemodeling.textus.useraccount.entity.Credential](collectionid)
+    else if (collectionid == org.simplemodeling.textus.useraccount.entity.AccessSession.collectionId)
+      _native_records[org.simplemodeling.textus.useraccount.entity.AccessSession](collectionid)
+    else if (collectionid == org.simplemodeling.textus.useraccount.entity.RefreshSession.collectionId)
+      _native_records[org.simplemodeling.textus.useraccount.entity.RefreshSession](collectionid)
+    else if (collectionid == org.simplemodeling.textus.useraccount.entity.FederatedIdentity.collectionId)
+      _native_records[org.simplemodeling.textus.useraccount.entity.FederatedIdentity](collectionid)
+    else if (collectionid == org.simplemodeling.textus.useraccount.entity.UserProfile.collectionId)
+      _native_records[org.simplemodeling.textus.useraccount.entity.UserProfile](collectionid)
+    else
+      fail(s"No native observation codec for collection: $collectionid")
+
+  private def _stored_record(id: EntityId)(using ExecutionContext): Option[Record] =
+    if (id.collection == org.simplemodeling.textus.useraccount.entity.UserAccount.collectionId)
+      _native_record[org.simplemodeling.textus.useraccount.entity.UserAccount](id)
+    else if (id.collection == org.simplemodeling.textus.useraccount.entity.Credential.collectionId)
+      _native_record[org.simplemodeling.textus.useraccount.entity.Credential](id)
+    else if (id.collection == org.simplemodeling.textus.useraccount.entity.AccessSession.collectionId)
+      _native_record[org.simplemodeling.textus.useraccount.entity.AccessSession](id)
+    else if (id.collection == org.simplemodeling.textus.useraccount.entity.RefreshSession.collectionId)
+      _native_record[org.simplemodeling.textus.useraccount.entity.RefreshSession](id)
+    else if (id.collection == org.simplemodeling.textus.useraccount.entity.FederatedIdentity.collectionId)
+      _native_record[org.simplemodeling.textus.useraccount.entity.FederatedIdentity](id)
+    else if (id.collection == org.simplemodeling.textus.useraccount.entity.UserProfile.collectionId)
+      _native_record[org.simplemodeling.textus.useraccount.entity.UserProfile](id)
+    else
+      fail(s"No native observation codec for collection: ${id.collection}")
+
+  private def _native_changes[A](id: EntityId, patch: A)(using persistent: EntityPersistentUpdate[A], ctx: ExecutionContext): Record = {
+    val cid = ctx.entityStoreSpace.dataStoreCollection(id).TAKE
+    val datastore = ctx.dataStoreSpace.dataStore(cid).TAKE
+    val changes = persistent.toStoreChangesRecordC(id.collection, patch).TAKE
+    Record(changes.fields.map(field => field.copy(key = datastore.recordKey(field.key))))
+  }
 
   private def _seed_credential(
     userid: EntityId,
@@ -2525,7 +2577,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       lifecycleAttributes = _lifecycle_attributes,
       publicationAttributes = PublicationAttributes(None, None, None, None, None),
       securityAttributes = SecurityAttributes(principal, principal, rights, principal),
-      resourceAttributes = ResourceAttributes(),
+      resourceAttributesInput = ResourceAttributes(),
       auditAttributes = AuditAttributes(),
       mediaAttributes = MediaAttributes(None, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
       contextualAttribute = ContextualAttributes(),
@@ -2612,7 +2664,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       lifecycleAttributes = _lifecycle_attributes,
       publicationAttributes = PublicationAttributes(None, None, None, None, None),
       securityAttributes = SecurityAttributes(principal, principal, rights, principal),
-      resourceAttributes = ResourceAttributes(),
+      resourceAttributesInput = ResourceAttributes(),
       auditAttributes = AuditAttributes(),
       mediaAttributes = MediaAttributes(None, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
       contextualAttribute = ContextualAttributes(),
@@ -2650,12 +2702,13 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
     collectionid: org.simplemodeling.model.datatype.EntityCollectionId,
     label: String
   ): EntityId =
-    EntityId(
+    EntityId.bridgeFromParts(
       collectionid.major,
       collectionid.minor,
       collectionid,
-      entropy = Some(_id_entropy(label))
-    )
+      timestamp = java.time.Instant.EPOCH,
+      entropy = _id_entropy(label)
+    ).TAKE
 
   private def _id_entropy(label: String): String = {
     val normalized = label.replaceAll("[^A-Za-z0-9_]", "_")
@@ -3039,9 +3092,8 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
-      val cid = executionContext.entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId).TAKE
-      val result = executionContext.dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).TAKE
-      val record = result.records.toVector.map(ComponentFactory.normalizeDataStoreRecord).find(_.getString("email").contains(action.email)).get
+      val records = _stored_records(UserAccountQuery.collectionId)
+      val record = records.find(_.getString("email").contains(action.email)).get
       val recovered = record.getAsC[EntityId]("id").flatMap(x => org.goldenport.Consequence.successOrPropertyNotFound("id", x)).TAKE
       println(s"EXPECTED-ID=${action.expecteduserid.print}")
       println(s"RECOVERED-ID=${recovered.print}")
@@ -3064,9 +3116,8 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
-      val cid = executionContext.entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId).TAKE
-      val result = executionContext.dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).TAKE
-      val rows = result.records.toVector.map(ComponentFactory.normalizeDataStoreRecord).map { r =>
+      val records = _stored_records(UserAccountQuery.collectionId)
+      val rows = records.map { r =>
         Record.dataAuto(
           "id" -> r.getString("id").getOrElse("<none>"),
           "email" -> r.getString("email").getOrElse("<none>"),
@@ -3107,9 +3158,8 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
   ) extends ProcedureActionCall {
     override def execute(): org.goldenport.Consequence[OperationResponse] = {
       given ExecutionContext = executionContext
-      val cid = executionContext.entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId).TAKE
-      val result = executionContext.dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty)).TAKE
-      val ids = result.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+      val records = _stored_records(UserAccountQuery.collectionId)
+      val ids = records
         .filter(_.getString("email").contains(action.email))
         .map(_.getAsC[EntityId]("id").flatMap(x => org.goldenport.Consequence.successOrPropertyNotFound("id", x)).TAKE)
       val user = EntityStore
@@ -3161,10 +3211,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       yield user
 
     private def _raw_records(collectionid: org.simplemodeling.model.datatype.EntityCollectionId)(using ExecutionContext): org.goldenport.Consequence[Vector[Record]] =
-      for
-        cid <- executionContext.entityStoreSpace.dataStoreCollection(collectionid)
-        result <- executionContext.dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty))
-      yield result.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+      org.goldenport.Consequence(_stored_records(collectionid)(using executionContext))
 
     private def _entity_id_of(record: Record): org.goldenport.Consequence[EntityId] =
       record.getAsC[EntityId]("id").flatMap(x => org.goldenport.Consequence.successOrPropertyNotFound("id", x))
@@ -3245,10 +3292,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
       yield credential
 
     private def _raw_records(collectionid: org.simplemodeling.model.datatype.EntityCollectionId)(using ExecutionContext): org.goldenport.Consequence[Vector[Record]] =
-      for
-        cid <- executionContext.entityStoreSpace.dataStoreCollection(collectionid)
-        result <- executionContext.dataStoreSpace.search(cid, org.goldenport.cncf.datastore.QueryDirective(org.goldenport.cncf.datastore.Query.Empty))
-      yield result.records.toVector.map(ComponentFactory.normalizeDataStoreRecord)
+      org.goldenport.Consequence(_stored_records(collectionid)(using executionContext))
 
     private def _entity_id_of(record: Record): org.goldenport.Consequence[EntityId] =
       record.getAsC[EntityId]("id").flatMap(x => org.goldenport.Consequence.successOrPropertyNotFound("id", x))

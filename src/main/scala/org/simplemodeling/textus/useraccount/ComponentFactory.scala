@@ -21,7 +21,7 @@ import org.goldenport.cncf.CncfVersion
 import org.goldenport.cncf.context.{Capability, ExecutionContext, Principal, PrincipalId, SecurityContext, SecurityLevel, SessionContext, SubjectKind}
 import org.goldenport.cncf.datastore.{ComponentDataStore, Query as DsQuery, QueryDirective as DsQueryDirective}
 import org.goldenport.cncf.directive.Query
-import org.goldenport.cncf.entity.{EntityQuery, EntityStore}
+import org.goldenport.cncf.entity.{EntityPersistent, EntityPersistentUpdate, EntityQuery, EntityStore}
 import org.goldenport.cncf.entity.runtime.{EntityMemoryPolicy, EntityRuntimePlan, PartitionStrategy, WorkingSetDefinition}
 import org.goldenport.cncf.operation.CmlOperationAccess
 import org.goldenport.cncf.messagedelivery.{DeliveryChannel, UnifiedMessage, MessageDeliveryProviderRuntime}
@@ -35,7 +35,7 @@ import org.simplemodeling.textus.useraccount.datatype.{UserAccountClientId, User
 import org.simplemodeling.textus.useraccount.entity.{AccessSession => AccessSessionEntity, Credential => CredentialEntity, FederatedIdentity => FederatedIdentityEntity, RefreshSession => RefreshSessionEntity, UserAccount => UserAccountEntity, UserProfile => UserProfileEntity}
 import org.simplemodeling.textus.useraccount.entity.create.{AccessSession => AccessSessionCreate, Credential => CredentialCreate, FederatedIdentity => FederatedIdentityCreate, RefreshSession => RefreshSessionCreate, UserAccount => UserAccountCreate}
 import org.simplemodeling.textus.useraccount.entity.query.{AccessSession => AccessSessionQuery, Credential => CredentialQuery, FederatedIdentity => FederatedIdentityQuery, RefreshSession => RefreshSessionQuery, UserAccount => UserAccountQuery, UserProfile => UserProfileQuery}
-import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => AccessSessionUpdate, Credential => CredentialUpdate, RefreshSession => RefreshSessionUpdate, UserAccount => UserAccountUpdate}
+import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => AccessSessionUpdate, Credential => CredentialUpdate, FederatedIdentity => FederatedIdentityUpdate, RefreshSession => RefreshSessionUpdate, UserAccount => UserAccountUpdate}
 
 /*
  * @since   Mar. 23, 2026
@@ -44,7 +44,8 @@ import org.simplemodeling.textus.useraccount.entity.update.{AccessSession => Acc
  *  version May.  9, 2026
  *  version Jun. 18, 2026
  *  version Jul. 22, 2026
- * @version Aug.  8, 2026
+ *  version Aug.  8, 2026
+ * @version Nov.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePlanProvider:
@@ -641,8 +642,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     protected final def enroll_two_factor(record: Record): ExecUowM[OperationResponse] =
       for
         userid <- exec_from(_current_user_id(record))
-        userrecord <- _raw_user_account_record(userid)
-        user <- exec_from(UserAccountEntity.createC(userrecord))
+        user <- _native_entity[UserAccountEntity](userid)
         _ <- exec_from(ComponentFactory._enroll_two_factor(user.id, user.email.value, user.loginName.map(_.value).getOrElse(user.email.value)))
         _ <- exec_from(_send_email_notification(
           recipient = user.email.value,
@@ -659,8 +659,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
         challengeid <- exec_from(required_string(record, List("challengeId")))
         code <- exec_from(required_string(record, List("code", "verificationCode")))
         challenge <- exec_from(ComponentFactory._verify_two_factor_login_challenge(challengeid, code))
-        userrecord <- _raw_user_account_record(challenge.userid)
-        user <- exec_from(UserAccountEntity.createC(userrecord))
+        user <- _native_entity[UserAccountEntity](challenge.userid)
         credentials <- _raw_credentials_by_user(user.id)
         credential <- exec_from(_first_or_failure(credentials, s"credential not found for user: ${user.id.print}"))
         response <- _issue_login_response(user, credential.id)
@@ -704,8 +703,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
 
     private def _raw_user_accounts_by_login_name(loginname: String): ExecUowM[Vector[UserAccountEntity]] =
       for
-        records <- _raw_records(UserAccountQuery.collectionId)
-        users <- exec_from(records.traverse(UserAccountEntity.createC))
+        users <- _native_entities[UserAccountEntity](UserAccountQuery.collectionId)
       yield
         users.filter(_.loginName.exists(_.value == loginname))
 
@@ -851,8 +849,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
 
     private def _raw_user_accounts_by_email(email: String): ExecUowM[Vector[UserAccountEntity]] =
       for
-        records <- _raw_records(UserAccountQuery.collectionId)
-        users <- exec_from(records.traverse(UserAccountEntity.createC))
+        users <- _native_entities[UserAccountEntity](UserAccountQuery.collectionId)
       yield
         users.filter(_.email.value == email)
 
@@ -860,8 +857,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       userid: EntityId
     ): ExecUowM[Vector[CredentialEntity]] =
       for
-        records <- _raw_records(CredentialQuery.collectionId)
-        credentials <- exec_from(records.traverse(CredentialEntity.createC))
+        credentials <- _native_entities[CredentialEntity](CredentialQuery.collectionId)
       yield
         credentials.filter(_.userAccountId == userid)
 
@@ -870,26 +866,21 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       hashedpassword: String
     ): ExecUowM[Vector[CredentialEntity]] =
       for
-        records <- _raw_records(CredentialQuery.collectionId)
-        credentials <- exec_from(records.traverse(CredentialEntity.createC))
+        credentials <- _native_entities[CredentialEntity](CredentialQuery.collectionId)
       yield
         credentials.filter(x => x.userAccountId == userid && x.passwordHash.value == hashedpassword)
 
     private def _raw_access_sessions_by_token_hash(
       hashedtoken: String
     ): ExecUowM[Vector[AccessSessionEntity]] =
-      for
-        records <- _raw_records(AccessSessionQuery.collectionId)
-        sessions <- exec_from(records.traverse(AccessSessionEntity.createC))
-      yield
-        sessions.filter(_.tokenHash.value == hashedtoken)
+      ensure_component_application_datastore()
+      exec_from(ComponentFactory._raw_access_sessions_by_token_hash(hashedtoken)(using executionContext))
 
     private def _raw_refresh_sessions_by_token_hash(
       hashedtoken: String
     ): ExecUowM[Vector[RefreshSessionEntity]] =
       for
-        records <- _raw_records(RefreshSessionQuery.collectionId)
-        sessions <- exec_from(records.traverse(RefreshSessionEntity.createC))
+        sessions <- _native_entities[RefreshSessionEntity](RefreshSessionQuery.collectionId)
       yield
         sessions.filter(_.tokenHash.value == hashedtoken)
 
@@ -897,8 +888,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       userid: EntityId
     ): ExecUowM[Vector[AccessSessionEntity]] =
       for
-        records <- _raw_records(AccessSessionQuery.collectionId)
-        sessions <- exec_from(records.traverse(AccessSessionEntity.createC))
+        sessions <- _native_entities[AccessSessionEntity](AccessSessionQuery.collectionId)
       yield
         sessions.filter(_.userAccountId == userid)
 
@@ -906,27 +896,21 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       userid: EntityId
     ): ExecUowM[Vector[RefreshSessionEntity]] =
       for
-        records <- _raw_records(RefreshSessionQuery.collectionId)
-        sessions <- exec_from(records.traverse(RefreshSessionEntity.createC))
+        sessions <- _native_entities[RefreshSessionEntity](RefreshSessionQuery.collectionId)
       yield
         sessions.filter(_.userAccountId == userid)
 
     private def _raw_user_account_record(userid: EntityId): ExecUowM[Record] =
       ensure_component_application_datastore()
-      exec_from {
-        for
-          cid <- executionContext.entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId)
-          ds <- executionContext.dataStoreSpace.dataStore(cid)
-          recordoption <- ds.load(
-            cid,
-            org.goldenport.cncf.datastore.DataStore.EntryId(userid)
-          )(using executionContext)
-          record <- recordoption match
-            case Some(x) => Consequence.success(x)
-            case None => Consequence.entityNotFound(s"User account not found: ${userid.print}")
-        yield
-          _normalize_data_store_record(record)
-      }
+      _native_entity[UserAccountEntity](userid).map(_.toRecord())
+
+    private def _native_entity[A](id: EntityId)(using persistent: EntityPersistent[A]): ExecUowM[A] =
+      ensure_component_application_datastore()
+      exec_from(ComponentFactory._native_entity[A](id)(using persistent, executionContext))
+
+    private def _native_entities[A](collectionid: EntityCollectionId)(using persistent: EntityPersistent[A]): ExecUowM[Vector[A]] =
+      ensure_component_application_datastore()
+      exec_from(ComponentFactory._native_entities[A](collectionid)(using persistent, executionContext))
 
     private def _raw_records(collectionid: org.simplemodeling.model.datatype.EntityCollectionId): ExecUowM[Vector[Record]] =
       ensure_component_application_datastore()
@@ -1227,16 +1211,9 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       changes: Record
     ): ExecUowM[Unit] =
       exec_from {
-        for
-          cid <- executionContext.entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId)
-          ds <- executionContext.dataStoreSpace.dataStore(cid)
-          _ <- ds.update(
-            cid,
-            org.goldenport.cncf.datastore.DataStore.EntryId(userid),
-            ComponentFactory._data_store_update_record(changes)
-          )(using executionContext)
-        yield
-          ()
+        UserAccountUpdate.createC(changes).flatMap(patch =>
+          ComponentFactory._native_update(userid, patch)(using summon, executionContext)
+        )
       }
 
     private def _update_refresh_session_fields_direct(
@@ -1244,50 +1221,25 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       changes: Record
     ): ExecUowM[Unit] =
       exec_from {
-        for
-          cid <- executionContext.entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId)
-          ds <- executionContext.dataStoreSpace.dataStore(cid)
-          _ <- ds.update(
-            cid,
-            org.goldenport.cncf.datastore.DataStore.EntryId(sessionid),
-            ComponentFactory._data_store_update_record(changes)
-          )(using executionContext)
-        yield
-          ()
+        RefreshSessionUpdate.createC(changes).flatMap(patch =>
+          ComponentFactory._native_update(sessionid, patch)(using summon, executionContext)
+        )
       }
 
     private def _update_access_session_fields_direct(
       sessionid: EntityId,
       changes: Record
     ): ExecUowM[Unit] =
-      exec_from {
-        for
-          cid <- executionContext.entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId)
-          ds <- executionContext.dataStoreSpace.dataStore(cid)
-          _ <- ds.update(
-            cid,
-            org.goldenport.cncf.datastore.DataStore.EntryId(sessionid),
-            ComponentFactory._data_store_update_record(changes)
-          )(using executionContext)
-        yield
-          ()
-      }
+      exec_from(ComponentFactory._update_access_session_fields_direct(sessionid, changes)(using executionContext))
 
     private def _update_credential_fields_direct(
       credentialid: EntityId,
       changes: Record
     ): ExecUowM[Unit] =
       exec_from {
-        for
-          cid <- executionContext.entityStoreSpace.dataStoreCollection(CredentialQuery.collectionId)
-          ds <- executionContext.dataStoreSpace.dataStore(cid)
-          _ <- ds.update(
-            cid,
-            org.goldenport.cncf.datastore.DataStore.EntryId(credentialid),
-            ComponentFactory._data_store_update_record(changes)
-          )(using executionContext)
-        yield
-          ()
+        CredentialUpdate.createC(changes).flatMap(patch =>
+          ComponentFactory._native_update(credentialid, patch)(using summon, executionContext)
+        )
       }
 
     private def _password_hash(password: String): String =
@@ -1825,9 +1777,7 @@ object ComponentFactory:
     userid: EntityId
   )(using ctx: ExecutionContext): Consequence[Vector[CredentialEntity]] =
     for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(CredentialQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      credentials <- _normalize_data_store_records(result.records.toVector).traverse(CredentialEntity.createC)
+      credentials <- _native_entities[CredentialEntity](CredentialQuery.collectionId)
     yield
       credentials.filter(_.userAccountId == userid)
 
@@ -1836,11 +1786,38 @@ object ComponentFactory:
     hashedpassword: String
   )(using ctx: ExecutionContext): Consequence[Vector[CredentialEntity]] =
     for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(CredentialQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      credentials <- _normalize_data_store_records(result.records.toVector).traverse(CredentialEntity.createC)
+      credentials <- _native_entities[CredentialEntity](CredentialQuery.collectionId)
     yield
       credentials.filter(x => x.userAccountId == userid && x.passwordHash.value == hashedpassword)
+
+  private def _native_entities[A](
+    collectionid: EntityCollectionId
+  )(using persistent: EntityPersistent[A], ctx: ExecutionContext): Consequence[Vector[A]] =
+    EntityStore.standard()
+      .searchInternal[A](EntityQuery(collectionid, Query(Record.empty)))
+      .map(_.data)
+
+  private def _native_entity[A](
+    id: EntityId
+  )(using persistent: EntityPersistent[A], ctx: ExecutionContext): Consequence[A] =
+    EntityStore.standard().load[A](id)
+      .flatMap(value => Consequence.successOrEntityNotFound(value)(id))
+
+  private def _native_update[A](
+    id: EntityId,
+    patch: A
+  )(using persistent: EntityPersistentUpdate[A], ctx: ExecutionContext): Consequence[Unit] =
+    for
+      cid <- ctx.entityStoreSpace.dataStoreCollection(id)
+      ds <- ctx.dataStoreSpace.dataStore(cid)
+      storedchanges <- persistent.toStoreChangesRecordC(id.collection, patch)
+      _ <- ds.update(
+        cid,
+        org.goldenport.cncf.datastore.DataStore.EntryId(id),
+        Record(storedchanges.fields.map(field => field.copy(key = ds.recordKey(field.key))))
+      )
+    yield
+      ()
 
   private def _data_store_update_record(record: Record): Record =
     Record(record.fields.map { field =>
@@ -2146,24 +2123,18 @@ object ComponentFactory:
     _secure_opaque_id(purpose)
 
   def generateSessionEntityId(collectionId: EntityCollectionId)(using ctx: ExecutionContext): EntityId =
-    val entropy = _session_id_entropy(collectionId)
     if (collectionId == AccessSessionQuery.collectionId || collectionId == RefreshSessionQuery.collectionId)
       // Public session IDs are entropy-only; keep their persisted EntityId
       // timestamp canonical so the lookup path can reconstruct the identity.
-      EntityId(
+      EntityId.bridgeFromParts(
         collectionId.major,
         collectionId.minor,
         collectionId,
-        timestamp = Some(Instant.EPOCH),
-        entropy = Some(entropy)
-      )
+        timestamp = Instant.EPOCH,
+        entropy = _session_id_entropy(collectionId)
+      ).TAKE
     else
-      EntityId(
-        collectionId.major,
-        collectionId.minor,
-        collectionId,
-        entropy = Some(entropy)
-      )
+      ctx.idGeneration.entityId(collectionId, "user-account.session-id")
 
   private val SECURE_OPAQUE_ID_HEX_LENGTH = 32
 
@@ -2215,21 +2186,13 @@ object ComponentFactory:
 
   private def _principal_entity_id(value: String): Consequence[EntityId] =
     EntityId.parse(value).orElse {
-      value.split("-entity-", 2).toList match
-        case majorminor :: rest :: Nil =>
-          val major = majorminor.takeWhile(_ != '-')
-          val minor = majorminor.drop(major.length + 1)
-          val tail = rest.split("-", 4).toList
-          tail match
-            case collection :: timestamp :: entropy :: _ =>
-              Consequence.success(EntityId(
-                major,
-                minor,
-                EntityCollectionId(major, minor, collection),
-                scala.util.Try(java.time.Instant.ofEpochMilli(timestamp.toLong)).toOption,
-                Some(entropy)
-              ))
-            case _ =>
+      val legacy = "([A-Za-z][A-Za-z0-9_]*)-([A-Za-z][A-Za-z0-9_]*)-entity-([A-Za-z][A-Za-z0-9_]*)-([0-9]+)-([A-Za-z0-9_]+)".r
+      value match
+        case legacy(major, minor, collection, timestamp, entropy) =>
+          scala.util.Try(Instant.ofEpochMilli(timestamp.toLong)).toOption match
+            case Some(instant) =>
+              EntityId.restore(major, minor, EntityCollectionId(major, minor, collection), instant, entropy)
+            case None =>
               Consequence.valueFormatError(s"Invalid EntityId value: $value")
         case _ =>
           Consequence.valueFormatError(s"Invalid EntityId value: $value")
@@ -2248,12 +2211,10 @@ object ComponentFactory:
   private def _raw_access_sessions_by_token_hash(
     hashedtoken: String
   )(using ctx: ExecutionContext): Consequence[Vector[AccessSessionEntity]] =
-    for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      sessions <- _normalize_data_store_records(result.records.toVector).traverse(AccessSessionEntity.createC)
-    yield
-      sessions.filter(_.tokenHash.value == hashedtoken)
+    // Persisted rows require the declared native store codec before entity construction.
+    EntityStore.standard()
+      .searchInternal[AccessSessionEntity](EntityQuery(AccessSessionQuery.collectionId, Query(Record.empty)))
+      .map(_.data.filter(_.tokenHash.value == hashedtoken))
 
   private def _is_active_access_session(session: AccessSessionEntity): Boolean =
     session.revokedAt.isEmpty && !_is_expired(session.expiresAt)
@@ -2744,14 +2705,12 @@ object ComponentFactory:
     SessionId.create(sessionid).flatMap { canonicalid =>
       if (canonicalid.value.matches("[0-9a-f]{32}"))
         val collectionid = AccessSessionQuery.collectionId
-        Consequence.success(
-          EntityId(
-            collectionid.major,
-            collectionid.minor,
-            collectionid,
-            timestamp = Some(Instant.EPOCH),
-            entropy = Some(canonicalid.value)
-          )
+        EntityId.restore(
+          collectionid.major,
+          collectionid.minor,
+          collectionid,
+          timestamp = Instant.EPOCH,
+          entropy = canonicalid.value
         )
       else
         Consequence.valueFormatError(
@@ -2762,61 +2721,27 @@ object ComponentFactory:
   private def _load_access_session(
     sessionid: EntityId
   )(using ctx: ExecutionContext): Consequence[AccessSessionEntity] =
-    EntityStore.standard().load[AccessSessionEntity](sessionid).flatMap {
-      case Some(session) => Consequence.success(session)
-      case None => Consequence.entityNotFound(s"Access session not found: ${sessionid.print}")
-    }.orElse(_load_access_session_from_raw(sessionid))
+    _native_entity[AccessSessionEntity](sessionid)
 
   private def _load_access_session_from_persisted(
     sessionid: EntityId
   )(using ctx: ExecutionContext): Consequence[AccessSessionEntity] =
-    for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId)
-      ds <- ctx.dataStoreSpace.dataStore(cid)
-      recordoption <- ds.load(
-        cid,
-        org.goldenport.cncf.datastore.DataStore.EntryId(sessionid)
-      )
-      record <- recordoption match
-        case Some(x) => Consequence.success(_normalize_data_store_record(x))
-        case None => Consequence.entityNotFound(s"Access session not found: ${sessionid.print}")
-      session <- AccessSessionEntity.createC(record)
-    yield
-      session
+    _native_entity[AccessSessionEntity](sessionid)
 
   private def _load_refresh_session(
     sessionid: EntityId
   )(using ctx: ExecutionContext): Consequence[RefreshSessionEntity] =
-    EntityStore.standard().load[RefreshSessionEntity](sessionid).flatMap {
-      case Some(session) => Consequence.success(session)
-      case None => Consequence.entityNotFound(s"Refresh session not found: ${sessionid.print}")
-    }.orElse(_load_refresh_session_from_raw(sessionid))
+    _native_entity[RefreshSessionEntity](sessionid)
 
   private def _load_access_session_from_raw(
     sessionid: EntityId
   )(using ctx: ExecutionContext): Consequence[AccessSessionEntity] =
-    for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      record <- Consequence.successOrEntityNotFound(
-        _normalize_data_store_records(result.records.toVector).find(_record_entity_id_matches(_, sessionid))
-      )(sessionid)
-      session <- AccessSessionEntity.createC(record)
-    yield
-      session
+    _native_entity[AccessSessionEntity](sessionid)
 
   private def _load_refresh_session_from_raw(
     sessionid: EntityId
   )(using ctx: ExecutionContext): Consequence[RefreshSessionEntity] =
-    for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      record <- Consequence.successOrEntityNotFound(
-        _normalize_data_store_records(result.records.toVector).find(_record_entity_id_matches(_, sessionid))
-      )(sessionid)
-      session <- RefreshSessionEntity.createC(record)
-    yield
-      session
+    _native_entity[RefreshSessionEntity](sessionid)
 
   private def _issue_access_session_direct(
     userid: EntityId,
@@ -2932,16 +2857,7 @@ object ComponentFactory:
     sessionid: EntityId,
     changes: Record
   )(using ctx: ExecutionContext): Consequence[Unit] =
-    for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId)
-      ds <- ctx.dataStoreSpace.dataStore(cid)
-      _ <- ds.update(
-        cid,
-        org.goldenport.cncf.datastore.DataStore.EntryId(sessionid),
-        _data_store_update_record(changes)
-      )
-    yield
-      ()
+    RefreshSessionUpdate.createC(changes).flatMap(patch => _native_update(sessionid, patch))
 
   private def _update_access_session_fields_direct(
     sessionid: EntityId,
@@ -2950,10 +2866,13 @@ object ComponentFactory:
     for
       cid <- ctx.entityStoreSpace.dataStoreCollection(AccessSessionQuery.collectionId)
       ds <- ctx.dataStoreSpace.dataStore(cid)
+      patch <- AccessSessionUpdate.createC(changes)
+      storedchanges <- summon[EntityPersistentUpdate[AccessSessionUpdate]]
+        .toStoreChangesRecordC(AccessSessionQuery.collectionId, patch)
       _ <- ds.update(
         cid,
         org.goldenport.cncf.datastore.DataStore.EntryId(sessionid),
-        _data_store_update_record(changes)
+        Record(storedchanges.fields.map(field => field.copy(key = ds.recordKey(field.key))))
       )
     yield
       ()
@@ -2962,9 +2881,7 @@ object ComponentFactory:
     loginname: String
   )(using ctx: ExecutionContext): Consequence[Vector[UserAccountEntity]] =
     for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      users <- _normalize_data_store_records(result.records.toVector).traverse(UserAccountEntity.createC)
+      users <- _native_entities[UserAccountEntity](UserAccountQuery.collectionId)
     yield
       users.filter(_.loginName.exists(_.value == loginname))
 
@@ -3060,23 +2977,12 @@ object ComponentFactory:
   private def _load_user_account(
     userid: EntityId
   )(using ctx: ExecutionContext): Consequence[UserAccountEntity] =
-    EntityStore.standard().load[UserAccountEntity](userid).flatMap {
-      case Some(user) => Consequence.success(user)
-      case None => _load_user_account_from_raw(userid)
-    }
+    _native_entity[UserAccountEntity](userid)
 
   private def _load_user_account_from_raw(
     userid: EntityId
   )(using ctx: ExecutionContext): Consequence[UserAccountEntity] =
-    for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      record <- Consequence.successOrEntityNotFound(
-        _normalize_data_store_records(result.records.toVector).find(_record_entity_id_matches(_, userid))
-      )(userid)
-      user <- UserAccountEntity.createC(record)
-    yield
-      user
+    _native_entity[UserAccountEntity](userid)
 
   private def _active_refresh_session_by_token(
     token: String
@@ -3092,9 +2998,7 @@ object ComponentFactory:
     hashedtoken: String
   )(using ctx: ExecutionContext): Consequence[Vector[RefreshSessionEntity]] =
     for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(RefreshSessionQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      sessions <- _normalize_data_store_records(result.records.toVector).traverse(RefreshSessionEntity.createC)
+      sessions <- _native_entities[RefreshSessionEntity](RefreshSessionQuery.collectionId)
     yield
       sessions.filter(_.tokenHash.value == hashedtoken)
 
@@ -3116,9 +3020,7 @@ object ComponentFactory:
     identity: VerifiedFederatedIdentity
   )(using ctx: ExecutionContext): Consequence[Vector[FederatedIdentityEntity]] =
     for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(FederatedIdentityQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      identities <- _normalize_data_store_records(result.records.toVector).traverse(FederatedIdentityEntity.createC)
+      identities <- _native_entities[FederatedIdentityEntity](FederatedIdentityQuery.collectionId)
     yield
       identities.filter(link =>
         link.provider.value == identity.provider &&
@@ -3128,30 +3030,14 @@ object ComponentFactory:
   private def _load_federated_identity(
     identityid: EntityId
   )(using ctx: ExecutionContext): Consequence[FederatedIdentityEntity] =
-    for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(FederatedIdentityQuery.collectionId)
-      result <- ctx.dataStoreSpace.search(cid, DsQueryDirective(DsQuery.Empty))
-      record <- Consequence.successOrEntityNotFound(
-        _normalize_data_store_records(result.records.toVector).find(_record_entity_id_matches(_, identityid))
-      )(identityid)
-      identity <- FederatedIdentityEntity.createC(record)
-    yield
-      identity
+    _native_entity[FederatedIdentityEntity](identityid)
 
   private def _touch_federated_identity(
     identityid: EntityId,
     authenticatedat: Instant
   )(using ctx: ExecutionContext): Consequence[Unit] =
-    for
-      cid <- ctx.entityStoreSpace.dataStoreCollection(FederatedIdentityQuery.collectionId)
-      ds <- ctx.dataStoreSpace.dataStore(cid)
-      _ <- ds.update(
-        cid,
-        org.goldenport.cncf.datastore.DataStore.EntryId(identityid),
-        _data_store_update_record(Record.dataAuto("lastAuthenticatedAt" -> authenticatedat))
-      )
-    yield
-      ()
+    FederatedIdentityUpdate.createC(Record.dataAuto("lastAuthenticatedAt" -> authenticatedat))
+      .flatMap(patch => _native_update(identityid, patch))
 
   private def _record_entity_id_matches(record: Record, id: EntityId): Boolean =
     record.getAsC[EntityId]("id").toOption.flatten.exists(_ == id) ||

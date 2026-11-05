@@ -4,6 +4,7 @@ import java.nio.file.{Files, Path}
 import io.circe.parser.parse
 import org.goldenport.cncf.CncfVersion
 import org.goldenport.cncf.component.{ComponentCreate, ComponentOrigin}
+import org.goldenport.cncf.statemachine.CollectionTransitionRuleProvider
 import org.goldenport.cncf.subsystem.Subsystem
 import org.goldenport.configuration.{Configuration, ConfigurationTrace, ResolvedConfiguration}
 import org.scalatest.GivenWhenThen
@@ -12,7 +13,6 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Oct. 31, 2026
- *  version Oct. 31, 2026
  * @version Nov.  5, 2026
  */
 final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -35,7 +35,12 @@ final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers 
       val components = ComponentFactory.create(ComponentCreate(subsystem, ComponentOrigin.Main))
       components.foreach(component => subsystem.add(component))
       val component = components.head
-      val rules = component.stateMachineTransitionRules
+      val rules = component match {
+        case provider: CollectionTransitionRuleProvider =>
+          provider.stateMachineTransitionRules
+        case _ =>
+          fail("the native component should expose the transition rule provider contract")
+      }
 
       Then("the runtime links the complete account graph with the current plan contract")
       CncfVersion.current shouldBe "0.5.3-SNAPSHOT"
@@ -59,18 +64,27 @@ final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers 
       val cursor = provenance.hcursor
 
       Then("the manifest identifies the selected runtime, SimpleModeler 1.1.27-SNAPSHOT backend and actual generator inputs")
-      cursor.get[String]("schemaVersion") shouldBe Right("cozy.generation-provenance.v1")
+      cursor.get[String]("schemaVersion") shouldBe Right("cozy.generation-provenance.v2")
       cursor.downField("target").get[String]("cncfVersion") shouldBe Right("0.5.3-SNAPSHOT")
       cursor.downField("generator").get[String]("cozyVersion") shouldBe Right("0.3.3-SNAPSHOT")
       cursor.downField("generator").get[String]("simpleModelerBackendVersion") shouldBe Right("1.1.27-SNAPSHOT")
-      cursor.downField("source").get[String]("identity") shouldBe Right("src/main/cozy/user-account.cml")
+      cursor.downField("generator").get[String]("simpleModelingModelVersion") shouldBe Right("0.2.0")
+      val sources = cursor.get[Vector[io.circe.Json]]("sources").fold(
+        error => fail(error.message), identity
+      )
+      sources.map(_.hcursor.get[String]("identity")) shouldBe Vector(Right("src/main/cozy/user-account.cml"))
       val artifacts = cursor.downField("output").get[Vector[io.circe.Json]]("artifacts").fold(
         error => fail(error.message), identity
       )
-      artifacts should not be empty
-      artifacts.flatMap(_.hcursor.get[String]("path").toOption).exists(
-        _.endsWith("/org/simplemodeling/textus/useraccount/UserAccountComponent.scala")
-      ) shouldBe true
+      val sourceartifacts = sources.head.hcursor.downField("output").get[Vector[io.circe.Json]]("artifacts").fold(
+        error => fail(error.message), identity
+      )
+      Vector(artifacts, sourceartifacts).foreach { outputs =>
+        outputs should not be empty
+        outputs.flatMap(_.hcursor.get[String]("path").toOption).exists(
+          _.endsWith("/org/simplemodeling/textus/useraccount/UserAccountComponent.scala")
+        ) shouldBe true
+      }
     }
   }
 }
