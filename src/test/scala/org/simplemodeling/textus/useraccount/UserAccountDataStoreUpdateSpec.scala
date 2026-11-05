@@ -2295,8 +2295,21 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
     }
   }
-  private final class ScanRejectingAccessSessionDataStore(delegate: SearchableDataStore) extends SearchableDataStore {
+  private final class ScanRejectingAccessSessionDataStore(delegate: SearchableDataStore) extends SearchableDataStore
+      with org.goldenport.cncf.datastore.EntityCreateDataStore {
     private var _access_session_empty_searches = 0
+
+    override def entityMutationProviderCapabilities: org.goldenport.cncf.datastore.EntityMutationProviderCapabilities =
+      delegate match {
+        case provider: org.goldenport.cncf.datastore.EntityCreateDataStore => provider.entityMutationProviderCapabilities
+        case _ => org.goldenport.cncf.datastore.EntityMutationProviderCapabilities.empty
+      }
+
+    override def createEntity(plan: org.goldenport.cncf.datastore.EntityCreatePlan)(using ctx: ExecutionContext): org.goldenport.Consequence[org.goldenport.cncf.datastore.EntityCreateResult] =
+      delegate match {
+        case provider: org.goldenport.cncf.datastore.EntityCreateDataStore => provider.createEntity(plan)
+        case _ => super.createEntity(plan)
+      }
 
     def accessSessionEmptySearches: Int = _access_session_empty_searches
 

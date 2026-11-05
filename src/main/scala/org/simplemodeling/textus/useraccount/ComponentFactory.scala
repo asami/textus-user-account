@@ -978,7 +978,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
           "userAgent" -> useragent
         )
         session0 <- exec_from(AccessSessionCreate.createC(sessionrecord))
-        session = session0.withResourceAttributes(ResourceAttributes(activationStatus = ActivationStatus.Active))
+        session = session0.withResourceAttributes(session0.resourceAttributes.copy(activationStatus = ActivationStatus.Active))
         created <- entity_create(session)
       yield
         ComponentFactory.IssuedAccessSession(created.id, rawtoken)
@@ -1007,7 +1007,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
           "userAgent" -> useragent,
         )
         session0 <- exec_from(RefreshSessionCreate.createC(sessionrecord))
-        session = session0.withResourceAttributes(ResourceAttributes(activationStatus = ActivationStatus.Active))
+        session = session0.withResourceAttributes(session0.resourceAttributes.copy(activationStatus = ActivationStatus.Active))
         created <- entity_create(session)
         _ <- predecessor match
           case Some(previousid) => _update_refresh_successor(previousid, created.id)
@@ -2769,7 +2769,7 @@ object ComponentFactory:
         "userAgent" -> useragent
       )
       session0 <- AccessSessionCreate.createC(sessionrecord)
-      session = session0.withResourceAttributes(ResourceAttributes(activationStatus = ActivationStatus.Active))
+      session = session0.withResourceAttributes(session0.resourceAttributes.copy(activationStatus = ActivationStatus.Active))
       created <- EntityStore.standard().create(session)
       stored <- _load_access_session(created.id)
     yield
@@ -2799,7 +2799,7 @@ object ComponentFactory:
         "userAgent" -> useragent
       )
       session0 <- RefreshSessionCreate.createC(sessionrecord)
-      session = session0.withResourceAttributes(ResourceAttributes(activationStatus = ActivationStatus.Active))
+      session = session0.withResourceAttributes(session0.resourceAttributes.copy(activationStatus = ActivationStatus.Active))
       created <- EntityStore.standard().create(session)
       _ <- predecessor match
         case Some(previousid) =>
