@@ -617,6 +617,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         response.getString("accessSessionId") should not be empty
         response.getString("refreshToken") should not be empty
         response.getString("userAccountId") should not be empty
+        val (expecteduserid, expectedcredentialid) = _registered_authentication_ids(
+          registered.toOption.get.asInstanceOf[RecordResponse].record
+        )(using fixture.executioncontext)
+        _check_authenticated_wire(response, expecteduserid, Some(expectedcredentialid))
       }
 
       "execute login for a registered user in SQLite datastore mode" in {
@@ -673,6 +677,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         response.getString("accessSessionId") should not be empty
         response.getString("refreshToken") should not be empty
         response.getString("userAccountId") should not be empty
+        val (expecteduserid, expectedcredentialid) = _registered_authentication_ids(
+          registered.toOption.get.asInstanceOf[RecordResponse].record
+        )(using fixture.executioncontext)
+        _check_authenticated_wire(response, expecteduserid, Some(expectedcredentialid))
       }
 
       "reject loginName lookup for suspended accounts" in {
@@ -1057,6 +1065,7 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         previous.getString("rotatedAt") should not be empty
         previous.getString("successorSessionId") should not be empty
         records.count(_.getString("userAccountId").contains(userid.print)) shouldBe 2
+        _check_authenticated_wire(response, userid.print, None)
       }
 
       "detect refresh token reuse and revoke remaining sessions" in {
@@ -2214,6 +2223,10 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
         When("the authenticated account context is prepared")
         val loginrecord = loginbeforeenroll.toOption.get.asInstanceOf[RecordResponse].record
+        val (expecteduserid, expectedcredentialid) = _registered_authentication_ids(
+          registered.toOption.get.asInstanceOf[RecordResponse].record
+        )(using fixture.executioncontext)
+        _check_authenticated_wire(loginrecord, expecteduserid, Some(expectedcredentialid))
         val userid = loginrecord.getAsC[EntityId]("userAccountId").toOption.flatten
           .map(_.print)
           .orElse(loginrecord.getString("userAccountId"))
@@ -2256,6 +2269,24 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         challengedrecord.getBoolean("twoFactorRequired") shouldBe Some(true)
         challengedelivery.recipient shouldBe "twofactor@example.com"
 
+        When("the actual challenge response passes through the normal runtime JSON converter")
+        val challengejson = _authentication_wire(challengedrecord)
+        Then("the public challenge preserves identity and requires verification without session tokens")
+        challengedrecord.fields.map(_.key).toSet shouldBe Set(
+          "userAccountId", "credentialId", "twoFactorRequired", "challengeId", "channel", "authenticated"
+        )
+        challengejson.asObject.map(_.keys.toSet) shouldBe Some(Set(
+          "user_account_id", "credential_id", "two_factor_required", "challenge_id", "channel", "authenticated"
+        ))
+        challengejson.hcursor.get[String]("user_account_id").toOption.contains(expecteduserid) shouldBe true
+        challengejson.hcursor.get[String]("credential_id").toOption.contains(expectedcredentialid) shouldBe true
+        challengejson.hcursor.get[Boolean]("authenticated").toOption shouldBe Some(false)
+        challengejson.hcursor.get[Boolean]("two_factor_required").toOption shouldBe Some(true)
+        challengejson.hcursor.get[String]("challenge_id").toOption shouldBe Some(challengeid)
+        challengejson.hcursor.get[String]("channel").toOption shouldBe Some("email")
+        challengejson.hcursor.downField("access_token").succeeded shouldBe false
+        challengejson.hcursor.downField("refresh_token").succeeded shouldBe false
+
         When("an invalid challenge code is submitted")
         val invalid = _execute_request(
           component,
@@ -2291,10 +2322,56 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         val verifiedrecord = verified.toOption.get.asInstanceOf[RecordResponse].record
         Then("the valid challenge code produces an access session")
         verifiedrecord.getString("accessSessionId") should not be empty
+        _check_authenticated_wire(verifiedrecord, expecteduserid, Some(expectedcredentialid))
+        verifiedrecord.getString("accessSessionId").exists(_ != challengeid) shouldBe true
       }
 
     }
   }
+  private def _registered_authentication_ids(record: Record)(using ctx: ExecutionContext): (String, String) = {
+    val userid = record.getAsC[EntityId]("id").toOption.flatten.getOrElse(fail("registered account identity missing"))
+    val credentialid = _stored_records(org.simplemodeling.textus.useraccount.entity.Credential.collectionId)
+      .find(_.getString("userAccountId").contains(userid.print))
+      .flatMap(_.getAsC[EntityId]("id").toOption.flatten)
+      .getOrElse(fail("registered credential identity missing"))
+    (userid.print, credentialid.print)
+  }
+
+  private def _authentication_wire(record: Record): io.circe.Json = {
+    val transformed = RuntimeContext.Context.default.transformRecord(record)
+    val encoded = org.goldenport.record.io.RecordEncoder.jsonC(transformed).toOption
+      .getOrElse(fail("authentication response must encode through the normal JSON converter"))
+    io.circe.parser.parse(encoded).toOption
+      .getOrElse(fail("authentication response must parse as JSON"))
+  }
+
+  private def _check_authenticated_wire(record: Record, userid: String, credentialid: Option[String]): Unit = {
+    When("the actual authenticated response passes through the normal runtime JSON converter")
+    val json = _authentication_wire(record)
+    val identitykeys = credentialid.map(_ => Set("credentialId")).getOrElse(Set.empty[String])
+    val wireidentitykeys = credentialid.map(_ => Set("credential_id")).getOrElse(Set.empty[String])
+    Then("canonical identities, authentication and the complete session pair survive public JSON conversion")
+    record.fields.map(_.key).toSet shouldBe (Set(
+      "userAccountId", "accessSessionId", "accessToken", "refreshSessionId", "refreshToken", "authenticated"
+    ) ++ identitykeys)
+    json.asObject.map(_.keys.toSet) shouldBe Some(Set(
+      "user_account_id", "access_session_id", "access_token", "refresh_session_id", "refresh_token", "authenticated"
+    ) ++ wireidentitykeys)
+    json.hcursor.get[String]("user_account_id").toOption.contains(userid) shouldBe true
+    credentialid.foreach { expected =>
+      json.hcursor.get[String]("credential_id").toOption.contains(expected) shouldBe true
+    }
+    json.hcursor.get[Boolean]("authenticated").toOption shouldBe Some(true)
+    Vector(
+      "accessSessionId" -> "access_session_id", "accessToken" -> "access_token",
+      "refreshSessionId" -> "refresh_session_id", "refreshToken" -> "refresh_token"
+    ).foreach { case (internal, external) =>
+      val original = record.getString(internal)
+      original.exists(_.nonEmpty) shouldBe true
+      json.hcursor.get[String](external).toOption.contains(original.get) shouldBe true
+    }
+  }
+
   private final class ScanRejectingAccessSessionDataStore(delegate: SearchableDataStore) extends SearchableDataStore
       with org.goldenport.cncf.datastore.EntityCreateDataStore {
     private var _access_session_empty_searches = 0

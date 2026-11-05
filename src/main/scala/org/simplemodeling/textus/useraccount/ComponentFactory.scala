@@ -482,8 +482,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
             yield
               OperationResponse(
                 Record.data(
-                  "userAccountId" -> user.id,
-                  "credentialId" -> credential.id,
+                  "userAccountId" -> user.id.print,
+                  "credentialId" -> credential.id.print,
                   "twoFactorRequired" -> true,
                   "challengeId" -> challenge.challengeid,
                   "channel" -> "email",
@@ -544,7 +544,7 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         OperationResponse(
           Record.data(
-            "userAccountId" -> refreshsession.userAccountId,
+            "userAccountId" -> refreshsession.userAccountId.print,
             "accessSessionId" -> ComponentFactory.sessionIdValue(accessissued.sessionid),
             "accessToken" -> accessissued.rawtoken,
             "refreshSessionId" -> ComponentFactory.sessionIdValue(refreshissued.sessionid),
@@ -768,8 +768,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
       yield
         OperationResponse(
           Record.data(
-            "userAccountId" -> user.id,
-            "credentialId" -> credentialid,
+            "userAccountId" -> user.id.print,
+            "credentialId" -> credentialid.print,
             "accessSessionId" -> ComponentFactory.sessionIdValue(issued.sessionid),
             "accessToken" -> issued.rawtoken,
             "refreshSessionId" -> ComponentFactory.sessionIdValue(refreshissued.sessionid),
