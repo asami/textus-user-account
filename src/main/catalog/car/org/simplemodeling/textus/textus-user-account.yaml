@@ -22,6 +22,3 @@ versions:
         excluded: []
         tested:
           - 0.5.2
-    checksum:
-      sha256: 982af06f552447143f3aef3af4ec24a3d33315bc4cbc453944554b59286b5d52
-    integrityKey: org.simplemodeling.textus:textus-user-account:0.6.0@sha256:982af06f552447143f3aef3af4ec24a3d33315bc4cbc453944554b59286b5d52
