@@ -10,7 +10,7 @@ project:
     name: UserAccount
     className: UserAccountComponent
     displayName: Textus User Account
-    version: 0.6.1-SNAPSHOT
+    version: 0.6.2-SNAPSHOT
     config:
       textus.server.default-port: "18001"
   summary: User account and authentication component for Textus applications.

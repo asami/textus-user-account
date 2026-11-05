@@ -20,6 +20,7 @@ import org.goldenport.cncf.config.{ComponentInitializationParameters, ComponentP
 import org.goldenport.cncf.CncfVersion
 import org.goldenport.cncf.context.{Capability, ExecutionContext, Principal, PrincipalId, SecurityContext, SecurityLevel, SessionContext, SubjectKind}
 import org.goldenport.cncf.datastore.{ComponentDataStore, Query as DsQuery, QueryDirective as DsQueryDirective}
+import org.goldenport.cncf.datastore.sql.SqlDataStore
 import org.goldenport.cncf.directive.Query
 import org.goldenport.cncf.entity.{EntityPersistent, EntityPersistentUpdate, EntityQuery, EntityStore}
 import org.goldenport.cncf.entity.runtime.{EntityMemoryPolicy, EntityRuntimePlan, PartitionStrategy, WorkingSetDefinition}
@@ -29,7 +30,7 @@ import org.goldenport.cncf.security.{AuthenticationProvider, AuthenticationReque
 import org.goldenport.cncf.unitofwork.{ExecUowM, UnitOfWorkAuthorization}
 import org.simplemodeling.model.directive.{Condition, Update}
 import org.simplemodeling.model.statemachine.ActivationStatus
-import org.simplemodeling.model.value.{ResourceAttributes, ResourceAttributesUpdate}
+import org.simplemodeling.model.value.{ResourceAttributes, ResourceAttributesUpdate, SecurityAttributes}
 
 import org.simplemodeling.textus.useraccount.datatype.{UserAccountClientId, UserAccountDeviceInfo, UserAccountExternalSubjectId, UserAccountFederationProvider, UserAccountLoginName, UserAccountPasswordHash, UserAccountSessionReference, UserAccountSuspendedBy, UserAccountSuspensionReason, UserAccountTokenHash, UserAccountUserAgent}
 import org.simplemodeling.textus.useraccount.entity.{AccessSession => AccessSessionEntity, Credential => CredentialEntity, FederatedIdentity => FederatedIdentityEntity, RefreshSession => RefreshSessionEntity, UserAccount => UserAccountEntity, UserProfile => UserProfileEntity}
@@ -365,7 +366,8 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
 
     protected final def create_user_and_credential(
       record: Record,
-      defaultStatus: Option[String]
+      defaultStatus: Option[String],
+      selfOwned: Boolean = false
     ): ExecUowM[OperationResponse] =
       val normalizedrecord = ComponentFactory.normalizeDataStoreRecord(record)
       for
@@ -379,7 +381,16 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
         status <- exec_from(_required_status(userrecord))
         _ <- exec_from(ComponentFactory.requireCreatableStatus(status))
         user0 <- exec_from(UserAccountCreate.createWithExecutionContextC(userrecord)(using executionContext))
-        user = user0.withResourceAttributes(ResourceAttributes(activationStatus = ComponentFactory.activationStatusForUserAccountStatus(status)))
+        user1 <- if (selfOwned)
+          exec_from {
+            val id = executionContext.idGeneration.entityId(UserAccountCreate.collectionId)
+            PublicPrincipalId.create(id.parts.entropy).map { principal =>
+              user0.withId(Some(id)).withSecurityAttributes(SecurityAttributes.ownedBy(principal.value))
+            }
+          }
+        else
+          exec_pure(user0)
+        user = user1.withResourceAttributes(ResourceAttributes(activationStatus = ComponentFactory.activationStatusForUserAccountStatus(status)))
         created <- entity_create(user)
         credentialrecord = Record.dataAuto(
           "userAccountId" -> created.id,
@@ -1350,14 +1361,14 @@ class ComponentFactory extends UserAccountComponent.Factory with EntityRuntimePl
     override val action: UserService.UserProvisionalRegistration
   ) extends UserService.ProvisionalRegistrationActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      create_user_and_credential(action.record, Some("provisional"))
+      create_user_and_credential(action.record, Some("provisional"), selfOwned = true)
 
   private final case class RegisterActionCallImpl(
     core: ActionCall.Core,
     override val action: UserService.UserRegister
   ) extends UserService.RegisterActionCall, UserAccountActionSupport:
     protected def build_Program: ExecUowM[OperationResponse] =
-      create_user_and_credential(action.record, Some("registered"))
+      create_user_and_credential(action.record, Some("registered"), selfOwned = true)
 
   private final case class PromoteToFormalRegistrationActionCallImpl(
     core: ActionCall.Core,
@@ -2411,18 +2422,39 @@ object ComponentFactory:
   )(body: => Consequence[A])(using ctx: ExecutionContext): Consequence[A] = {
     val space = ctx.dataStoreSpace
     val binding = space.captureBinding()
-    try {
-      space.bindApplicationDataStore(
+    Consequence {
+      ComponentDataStore.resolveForDataStoreSpace(
         ComponentDataStore.Environment(
           ctx.resolvedParameters,
           component.subsystem.map(_.configuration)
         ),
-        component.core.name,
-        "application"
+        ComponentDataStore.Request.forComponent(component.componentId)
       )
-      body
-    } finally {
-      space.restoreBinding(binding)
+    }.flatMap { acquired =>
+      val result = Consequence.run {
+        try {
+          acquired match {
+            case Some(datastore) => space.bindDataStore(datastore)
+            case None => space.clearBoundDataStore()
+          }
+          body
+        } finally {
+          space.restoreBinding(binding)
+        }
+      }
+      val closed = Consequence.run {
+        acquired match {
+          case Some(datastore: SqlDataStore) => datastore.closeC()
+          case _ => Consequence.unit
+        }
+      }
+      result.transform(
+        value => closed.map(_ => value),
+        failure => closed.transform(
+          _ => Consequence.Failure(failure),
+          cleanup => Consequence.Failure(failure ++ cleanup)
+        )
+      )
     }
   }
 

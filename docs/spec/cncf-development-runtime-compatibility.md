@@ -5,7 +5,7 @@ Date: 2026-11-05.
 
 ## Identity and generation contract
 
-UserAccount `0.6.1-SNAPSHOT` targets CNCF `0.5.3-SNAPSHOT` and Cozy
+UserAccount `0.6.2-SNAPSHOT` targets CNCF `0.5.3-SNAPSHOT` and Cozy
 `0.3.3-SNAPSHOT` using the SimpleModeler `1.1.27-SNAPSHOT` backend.
 `project.yaml` owns component identity, compile dependencies
 and generation versions. The build selects that Cozy runtime through its normal
@@ -52,6 +52,23 @@ authenticated access. Expiry, refresh rotation, logout and revocation retain
 their native enforcement. Public `expiresAt: Instant` remains required, and
 historical rows retain their exact stored expiry. CNCF operation and Entity
 guards remain authoritative.
+
+## Self-registration and authentication resource ownership
+
+Public provisional and ordinary registration allocate the account's canonical
+EntityId on the server and make its derived public principal the native Entity
+owner. Input owner claims cannot select that owner. Group and other access stay
+closed. Management creation retains its existing creator/explicit-owner policy;
+no historical accounts are migrated. `getMyAccount` continues to use native
+Entity read authorization, permitting the account itself and denying another
+ordinary account.
+
+Authentication-provider calls acquire their component application datastore
+through the public caller-owned constructor. Each call restores its prior
+binding and closes only its acquired SQL resource, including nested calls,
+structured failures and thrown nonfatal exceptions. A borrowed prior binding
+remains usable. Body and cleanup failures retain their structured conclusions.
+No connection-limit increase or authorization cache substitutes for release.
 
 ## Executable specification and delivery boundary
 

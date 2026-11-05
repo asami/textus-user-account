@@ -563,6 +563,96 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
         duplicate.isFaillure shouldBe true
       }
 
+      "give self-registered accounts their canonical native owner while retaining management ownership" in {
+        Given("an anonymous caller and the ordinary native account component")
+        val fixture = _fixture()
+        val component = _component()
+        given ExecutionContext = fixture.executioncontext
+        val anonymousctx = _with_security(fixture, "registration_caller", withaccesstoken = false, extraattributes = Map("anonymous" -> "true"))
+        val collection = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId).TAKE
+        val datastore = summon[ExecutionContext].dataStoreSpace.dataStore(collection).TAKE
+
+        Vector("provisionalRegistration", "register").foreach { operation =>
+          When("the public registration operation receives its required input and creates an account")
+          val registered = _execute_request(component, anonymousctx, Request.ofService(
+            "User", operation,
+            properties = List(
+              Property("name", "Self Account", None),
+              Property("title", "member", None),
+              Property("loginName", operation, None),
+              Property("email", s"$operation@example.com", None),
+              Property("password", "secret", None)
+            ) ++ (if (operation == "provisionalRegistration")
+              List(Property("identifier", s"$operation@example.com", None))
+            else
+              Nil)
+          ))
+          Then("the stored owner is the new account principal rather than the anonymous creator")
+          val registrationstatus = registered.fold(conclusion => conclusion.status.webCode.code.toString, _ => "success")
+          withClue(s"$operation registration status=$registrationstatus: ") {
+            registered.toOption.isDefined shouldBe true
+          }
+          val record = registered.toOption.get.asInstanceOf[RecordResponse].record
+          val id = record.getAsC[EntityId]("id").TAKE.get
+          val entry = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(id).TAKE
+          val stored = datastore.load(collection, entry).TAKE.get
+          val attributes = SecurityAttributes.fromRecord(stored).get
+          SecurityAttributes.roleFor(attributes, id.parts.entropy, _ => false) shouldBe Some("owner")
+          SecurityAttributes.roleFor(attributes, "registration_caller", _ => false) shouldBe Some("other")
+          attributes.rights.group shouldBe SecurityAttributes.Rights.Permissions.none
+          attributes.rights.other shouldBe SecurityAttributes.Rights.Permissions.none
+
+          if (operation == "register") {
+            When("the real authentication provider logs in the newly registered account")
+            val authenticated = component.authenticationProviders.head.login(AuthenticationRequest(Map(
+              "username" -> operation, "password" -> "secret"
+            )))(using anonymousctx).TAKE.get
+            val ownerctx = fixture.contextfor(authenticated.toSecurityContext)
+            val self = _execute_request(component, ownerctx, Request.ofService("User", "getMyAccount"))
+            Then("the server-derived principal can read its account through native Entity authorization")
+            authenticated.principalId.value shouldBe id.parts.entropy
+            SecurityAttributes.roleFor(attributes, authenticated.principalId.value, _ => false) shouldBe Some("owner")
+            self.toOption.isDefined shouldBe true
+
+            When("a different ordinary principal targets the same account")
+            val foreignctx = _with_security(fixture, "foreign_account", extraattributes = Map("userAccountId" -> id.print))
+            val foreign = _execute_request(component, foreignctx, Request.ofService("User", "getMyAccount"))
+            Then("the native read guard denies that principal")
+            foreign.toOption shouldBe empty
+            val status = foreign match {
+              case org.goldenport.Consequence.Failure(conclusion) => Some(conclusion.status.webCode.code)
+              case _ => None
+            }
+            status shouldBe Some(403)
+          }
+        }
+
+        When("a manager creates an account through the management operation")
+        val managerid = SecurityContext.Privilege.ApplicationContentManager.principalId.value
+        val managerctx = _with_security(fixture, managerid, privilege = SecurityContext.Privilege.ApplicationContentManager)
+        val managed = _execute_request(component, managerctx, Request.ofService(
+          "Management", "createUserAccount",
+          properties = List(
+            Property("name", "Managed Account", None),
+            Property("title", "member", None),
+            Property("loginName", "managed_account", None),
+            Property("email", "managed-account@example.com", None),
+            Property("status", "registered", None),
+            Property("password", "secret", None)
+          )
+        ))
+        Then("the existing management creator ownership is retained")
+        val managementstatus = managed.fold(conclusion => conclusion.status.webCode.code.toString, _ => "success")
+        withClue(s"management registration status=$managementstatus: ") {
+          managed.toOption.isDefined shouldBe true
+        }
+        val managedid = managed.toOption.get.asInstanceOf[RecordResponse].record.getAsC[EntityId]("id").TAKE.get
+        val managedentry = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(managedid).TAKE
+        val managedrecord = datastore.load(collection, managedentry).TAKE.get
+        val managedattributes = SecurityAttributes.fromRecord(managedrecord).get
+        SecurityAttributes.roleFor(managedattributes, managerid, _ => false) shouldBe Some("owner")
+      }
+
       "execute login for a registered user" in {
         Given("the scenario preconditions are established")
         val fixture = _fixture()
@@ -1133,6 +1223,74 @@ final class UserAccountDataStoreUpdateSpec extends AnyWordSpec with Matchers wit
 
     }
     "debug authentication and runtime configuration" which {
+      "release acquired SQL stores on repeated, nested and unsuccessful authentication while restoring the borrowed binding" in {
+        Given("a configured SQL account store, an existing federated account and a borrowed caller binding")
+        val work = java.nio.file.Path.of("target", "user-account-authentication-resource-spec")
+        java.nio.file.Files.createDirectories(work)
+        val path = java.nio.file.Files.createTempFile(work, "authentication-", ".sqlite")
+        val borrowed = SqlDataStore.sqlite(path.toAbsolutePath.toString, config = SqlDataStore.Config(normalizeColumnNames = true))
+        val fixture = _fixture(borrowed)
+        given ExecutionContext = fixture.executioncontext
+        val space = summon[ExecutionContext].dataStoreSpace
+        space.bindDataStore(borrowed)
+        val original = space.captureBinding()
+        val userid = _user_account_id("resource_account")
+        val identity = VerifiedFederatedIdentity.create("google", "resource-subject").TAKE
+        _seed_user_account(userid, "resource_owner", "resource@example.com").toOption.isDefined shouldBe true
+        ComponentFactory.linkFederatedIdentity(userid, identity).toOption.isDefined shouldBe true
+        val collection = summon[ExecutionContext].entityStoreSpace.dataStoreCollection(UserAccountQuery.collectionId).TAKE
+        val entry = summon[ExecutionContext].entityStoreSpace.dataStoreEntryId(userid).TAKE
+        var captured = Vector.empty[SqlDataStore]
+        var mode = "success"
+        val configuration = Configuration(Map(
+          "textus.datastore.kind" -> ConfigurationValue.StringValue("sqlite"),
+          "textus.datastore.path" -> ConfigurationValue.StringValue(path.toAbsolutePath.toString),
+          "textus.datastore.sqlite.normalize-column-names" -> ConfigurationValue.StringValue("true"),
+          "textus.user-account.auth.federation.enabled" -> ConfigurationValue.StringValue("true"),
+          "textus.user-account.auth.federation.providers" -> ConfigurationValue.StringValue("google")
+        ))
+        val component = _component(new ComponentFactory {
+          override def federatedAuthenticationAdapters: Vector[FederatedAuthenticationAdapter] = Vector(
+            new FederatedAuthenticationAdapter {
+              val provider: String = "google"
+              def authenticate(request: AuthenticationRequest)(using ctx: ExecutionContext): org.goldenport.Consequence[VerifiedFederatedIdentity] = {
+                captured = captured :+ ctx.dataStoreSpace.dataStore(collection).TAKE.asInstanceOf[SqlDataStore]
+                mode match {
+                  case "failure" => org.goldenport.Consequence.securityAuthenticationRequired("Resource probe rejected the assertion.")
+                  case "throw" => throw new IllegalStateException("Resource probe interrupted the assertion.")
+                  case _ => org.goldenport.Consequence.success(identity)
+                }
+              }
+            }
+          )
+        }, configuration)
+        val provider = component.authenticationProviders.head
+        val request = AuthenticationRequest(Map("federation.provider" -> "google", "federation.assertion" -> "resource-proof"))
+        try {
+          Vector("success", "nested", "success", "failure", "throw").foreach { scenario =>
+            mode = scenario
+            When("the provider completes a direct or nested call, returns a failure or throws")
+            val result = if (scenario == "nested") provider.currentSession(request) else provider.authenticate(request)
+            Then("the original binding is restored and remains usable")
+            space.captureBinding() shouldBe original
+            borrowed.load(collection, entry).toOption.flatten.isDefined shouldBe true
+            if (scenario == "failure" || scenario == "throw")
+              result.toOption shouldBe empty
+            else
+              result.toOption.flatten.isDefined shouldBe true
+            And("the SQL store observed inside the adapter is closed after its owning call")
+            captured should not be empty
+            captured.last.load(collection, entry).toOption shouldBe empty
+            captured.last should not be theSameInstanceAs(borrowed)
+          }
+          captured should have size 5
+        } finally {
+          space.clearBoundDataStore()
+          borrowed.closeC().TAKE
+          java.nio.file.Files.deleteIfExists(path)
+        }
+      }
+
       "authenticate through authentication-provider local login and restore the same session id" in {
         Given("an active account with local credentials and session-display preferences")
         val fixture = _fixture()

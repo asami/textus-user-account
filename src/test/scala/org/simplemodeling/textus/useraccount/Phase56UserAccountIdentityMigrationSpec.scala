@@ -13,7 +13,8 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Aug.  8, 2026
  *  version Aug. 21, 2026
- * @version Oct. 31, 2026
+ *  version Oct. 31, 2026
+ * @version Nov.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 final class Phase56UserAccountIdentityMigrationSpec
@@ -51,14 +52,14 @@ final class Phase56UserAccountIdentityMigrationSpec
         descriptors.map(_.schemaVersion) shouldBe Vector(Some(3))
         descriptors.flatMap(_.componentId.map(_.namespace.value)) shouldBe Vector("org.simplemodeling.textus")
         descriptors.flatMap(_.componentId.map(_.localId.value)) shouldBe Vector("UserAccount")
-        descriptors.map(_.version) shouldBe Vector(Some("0.6.1-SNAPSHOT"))
+        descriptors.map(_.version) shouldBe Vector(Some("0.6.2-SNAPSHOT"))
 
         And("E1 ABI v2 carries the canonical component coordinate without a legacy CAR identity object")
         val cursor = abi.hcursor
         cursor.get[String]("format") shouldBe Right("cozy.car.abi-manifest.v2")
         cursor.downField("component").get[String]("namespace") shouldBe Right("org.simplemodeling.textus")
         cursor.downField("component").get[String]("id") shouldBe Right("UserAccount")
-        cursor.downField("component").get[String]("version") shouldBe Right("0.6.1-SNAPSHOT")
+        cursor.downField("component").get[String]("version") shouldBe Right("0.6.2-SNAPSHOT")
         cursor.downField("car").focus shouldBe None
         cursor.downField("abi").downField("exports").downField("components").downArray
           .get[String]("namespace") shouldBe Right("org.simplemodeling.textus")
