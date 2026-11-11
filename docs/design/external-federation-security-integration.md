@@ -76,6 +76,36 @@ to the stable foreign subject. An adapter must return a verified identity result
 or an authentication failure; it must not authorize an operation or mint a
 framework session token.
 
+## Google OIDC And Provider-Managed Passkeys
+
+Google OIDC is a standard reusable `textus-user-account` capability. The first
+client routes are Android sign-in with an existing Google account and Web
+sign-in authenticated by a Google-account passkey on an Android phone.
+
+Responsibility assignment:
+
+| Owner | Responsibility |
+| --- | --- |
+| `textus-user-account` | Google adapter, verified provider/subject resolution, explicit linking, canonical session issuance and lifecycle |
+| CNCF / hosting server | Existing ingress, callback routing, normalized security context and authorization chokepoints |
+| Flutter Core | Shared native/Web sign-in adapters, callback/result handoff and internal-session handling |
+| Flutter Application Framework | Shared login/account-selection UI and cancellation/error presentation |
+| Editing Studio / other clients | Consume the common login facade and existing application authorization |
+| Google / browser / Android | Provider authentication, cross-device QR/proximity flow and passkey user verification |
+
+The Web route is application -> Google authentication -> Android passkey user
+verification -> Google OIDC result -> Textus internal session. Android may use
+automatic Google sign-in when eligible, with interactive selection available.
+The provider owns whether fresh user verification is needed. Textus does not
+force a passkey ceremony by pretending an account-selection prompt is step-up.
+
+Provider-managed passkeys do not become `PasskeyAuthenticator` records in
+Textus. Direct Textus WebAuthn registration/authentication remains a separate
+later capability in the unified authentication plan. No direct-WebAuthn server
+is required to complete the Google route, and Google resource authorization
+remains separate. See FAUTH-08 in the
+[specification](../spec/external-federation-authentication.md).
+
 ## Invariants
 
 - `Credential` remains local-secret storage and never stores a provider subject
@@ -150,3 +180,12 @@ custom human-account component instead of `textus-user-account`. It must expose
 an `AuthenticationProvider` that returns the same normalized human
 `AuthenticationResult`; CNCF retains session-context propagation,
 authorization, and observability chokepoints.
+
+## Shared runtime-mode integration — 2026-11-02
+
+The [identity/profile contract](../spec/runtime-mode-authentication.md) applies
+existing account/session and CNCF normalization boundaries to dev/test/demo/
+production. Its [bounded workstream](../phase/runtime-mode-authentication-integration.md)
+supplies convenient isolated fixture identities and ordinary real participant
+authentication without reopening completed Phase 2 or advancing the later Google
+OIDC/passkey target. Provider-verification facts are not fabricated by a mode.

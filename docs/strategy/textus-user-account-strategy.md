@@ -117,7 +117,15 @@ When deployed in a subsystem, `textus-user-account` should be auto-wireable as a
 
 ## External Federation Direction
 
-Login through major external identity providers such as Google and Facebook is a future extension of this strategy, not a separate security architecture.
+The provider-neutral federation foundation is complete in Phase 2. Real provider
+integration is subsequent work on the same security architecture.
+
+Google OIDC is the first standard built-in provider capability, shared by Textus
+applications. Its first delivery covers Android automatic sign-in when eligible
+and Web login using a Google-account passkey on an Android phone. Target the
+late-November / early-December 2026 demo without expanding the November 10 scope.
+Provider-managed passkeys require no Textus-owned WebAuthn credential; direct
+Textus passkey authentication remains a separate subsequent delivery.
 
 The direction is:
 
@@ -162,11 +170,14 @@ If the shape is not sufficient:
 This strategy is reflected in:
 
 - `docs/phase/phase-1.md` for the completed account-component foundation
-- `docs/phase/phase-2.md` for the active federated-login work
+- `docs/phase/phase-2.md` for the completed provider-neutral federation foundation
+- [Passkey and Unified Authentication](../phase/passkey-unified-authentication.md)
+  for the planned Google OIDC first delivery and subsequent direct Textus passkeys
 
-Current open phase:
+Next planned delivery:
 
-- `Phase 2: Federated Login`
+- Google OIDC And Cross-Device Login (GOIDC-01 through GOIDC-06 in the unified
+  authentication plan); implementation and acceptance remain open.
 
 Supporting discussion records:
 

@@ -11,6 +11,13 @@ Date: 2026-09-21
 - Applications consume a common authenticated principal/result and normally do not depend on the path used.
 - Existing federated login can bootstrap passkey enrollment for an already identified account.
 
+Clarification (2026-10-31): a Google-account passkey used during Google OIDC
+login belongs to the federated path above, not to Textus's local
+`PasskeyAuthenticator`. The first delivery supports Android Google sign-in and
+Web login with that phone's Google-account passkey; direct Textus WebAuthn is
+later work. See the [delivery plan](../phase/passkey-unified-authentication.md)
+and FAUTH-08 in the [specification](../spec/external-federation-authentication.md).
+
 ## Domain model
 
 ```text

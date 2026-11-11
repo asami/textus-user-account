@@ -132,7 +132,57 @@ Authentication observability MAY include the authentication method and provider
 identifier. It SHALL NOT include raw credentials, provider assertions, provider
 tokens, internal bearer tokens, refresh tokens, or secret provider claims.
 
+### FAUTH-08: Google OIDC As A Standard Component Capability
+
+Google OIDC login SHALL be a standard built-in capability of
+`textus-user-account`, reusable by Textus applications rather than implemented
+as an Editing Studio-specific authentication path. Availability SHALL remain
+controlled by the existing auth profile; standard capability does not mean
+enabled by default.
+
+The supported client experiences SHALL include:
+
+- Android sign-in using an existing Google account, including automatic sign-in
+  when the platform, prior authorization, and user settings permit it;
+- Web sign-in through Google, including Google authentication with a passkey
+  available on a nearby Android phone. The user selects the other-device
+  option, scans the provider/browser QR code, and confirms on the phone.
+
+Both experiences SHALL use verified Google identity and the existing explicit
+`FederatedIdentity` link to issue ordinary internal sessions for the same
+`UserAccount`. They SHALL NOT require enrollment of a Textus-owned passkey.
+Automatic sign-in SHALL NOT bypass provider verification or account linking.
+Clients SHALL retain an interactive account-selection route when automatic
+sign-in is unavailable or the user wants a different account.
+
+Google and the platform own passkey verification, device proximity checks, QR
+interaction, and biometric/PIN verification. Textus SHALL NOT generate a
+substitute QR authentication protocol or receive passkey private keys or
+biometric data. Provider login sessions may skip a fresh authentication screen;
+neither account selection nor OIDC login alone guarantees a passkey ceremony.
+
+Textus SHALL classify this path as federated Google authentication. It SHALL NOT
+claim passkey authentication or a particular assurance level solely from the
+client UI, Android device presence, or successful OIDC login. Such claims require
+verified provider evidence with defined semantics; absent that evidence, the
+specific provider-side authentication mechanism remains unknown.
+
+Google Drive/Workspace resource authorization SHALL remain separate from login.
+This capability SHALL NOT implicitly grant Drive scopes or convert Google
+resource tokens into Textus session credentials.
+
 ## Required Verification
+
+- Android automatic sign-in (where eligible) and interactive selection SHALL
+  reach the same canonical internal-session path as Web Google sign-in.
+- A real Web-to-Android Google passkey ceremony SHALL be demonstrated on a
+  supported browser/device combination with Bluetooth enabled and a prepared
+  Google-account passkey. An already-authenticated Google session that skips
+  the ceremony proves federation only, not this cross-device scenario.
+- Cancellation, invalid provider responses, and unlinked/revoked identities
+  SHALL NOT create a new internal session. Logging out of Textus SHALL end the
+  applicable Textus session according to its existing logout contract without
+  promising to log the device out of Google.
 
 - Local authentication-provider login SHALL prove that the returned access
   session is linked to an active refresh session for the same `UserAccount` and
