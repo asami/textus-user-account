@@ -3,6 +3,8 @@ package org.simplemodeling.textus.useraccount
 import java.nio.file.{Files, Path}
 import io.circe.parser.parse
 import org.goldenport.cncf.CncfVersion
+import org.goldenport.record.{Record, RecordFormat}
+import org.goldenport.record.io.RecordSourceLoader
 import org.goldenport.cncf.component.{ComponentCreate, ComponentOrigin}
 import org.goldenport.cncf.statemachine.CollectionTransitionRuleProvider
 import org.goldenport.cncf.subsystem.Subsystem
@@ -13,7 +15,8 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Oct. 31, 2026
- * @version Nov.  5, 2026
+ *  version Nov.  5, 2026
+ * @version Dec. 17, 2026
  */
 final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers with GivenWhenThen {
   "User Account development runtime compatibility" should {
@@ -43,7 +46,7 @@ final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers 
       }
 
       Then("the runtime links the complete account graph with the current plan contract")
-      CncfVersion.current shouldBe "0.5.3-SNAPSHOT"
+      CncfVersion.current shouldBe UserAccountBuildInputs.cncfVersion
       components should have size 1
       component.componentId.name shouldBe "org.simplemodeling.textus.UserAccount"
       rules should have size 5
@@ -63,12 +66,12 @@ final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers 
       val provenance = parse(Files.readString(path)).fold(error => fail(error.message), identity)
       val cursor = provenance.hcursor
 
-      Then("the manifest identifies the selected runtime, SimpleModeler 1.1.27-SNAPSHOT backend and actual generator inputs")
+      Then("the manifest identifies the selected runtime, SimpleModeler 1.1.29 backend and actual generator inputs")
       cursor.get[String]("schemaVersion") shouldBe Right("cozy.generation-provenance.v2")
-      cursor.downField("target").get[String]("cncfVersion") shouldBe Right("0.5.3-SNAPSHOT")
-      cursor.downField("generator").get[String]("cozyVersion") shouldBe Right("0.3.3-SNAPSHOT")
-      cursor.downField("generator").get[String]("simpleModelerBackendVersion") shouldBe Right("1.1.27-SNAPSHOT")
-      cursor.downField("generator").get[String]("simpleModelingModelVersion") shouldBe Right("0.2.0")
+      cursor.downField("target").get[String]("cncfVersion") shouldBe Right(UserAccountBuildInputs.cncfVersion)
+      cursor.downField("generator").get[String]("cozyVersion") shouldBe Right(UserAccountBuildInputs.cozyVersion)
+      cursor.downField("generator").get[String]("simpleModelerBackendVersion") shouldBe Right("1.1.29")
+      cursor.downField("generator").get[String]("simpleModelingModelVersion") shouldBe Right("0.2.2")
       val sources = cursor.get[Vector[io.circe.Json]]("sources").fold(
         error => fail(error.message), identity
       )
@@ -87,4 +90,21 @@ final class GeneratedRuntimeCompatibilitySpec extends AnyWordSpec with Matchers 
       }
     }
   }
+}
+
+private[useraccount] object UserAccountBuildInputs {
+  private lazy val project = RecordSourceLoader.load(
+    Files.readString(Path.of("project.yaml")), RecordFormat.Yaml
+  ).toOption.getOrElse(sys.error("Invalid project.yaml"))
+
+  private def required(path: String*): String =
+    path.foldLeft(Option(project): Option[Any]) {
+      case (Some(record: Record), key) => record.getAny(key)
+      case _ => None
+    }.collect { case value: String if value.trim.nonEmpty => value }
+      .getOrElse(sys.error("Missing project.yaml value: " + path.mkString(".")))
+
+  lazy val componentVersion = required("project", "component", "version")
+  lazy val cncfVersion = required("generation", "versions", "cncf")
+  lazy val cozyVersion = required("build", "cozyVersion")
 }

@@ -11,7 +11,8 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Jul. 16, 2026
- * @version Jul. 21, 2026
+ *  version Jul. 21, 2026
+ * @version Dec. 17, 2026
  * @author  ASAMI, Tomoharu
  */
 final class GeneratedSemanticTypeContractSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -107,6 +108,7 @@ final class GeneratedSemanticTypeContractSpec extends AnyWordSpec with Matchers 
       "scala-3.3.8",
       "src_managed",
       "main",
+      "scala",
       "org",
       "simplemodeling",
       "textus",
@@ -120,7 +122,13 @@ final class GeneratedSemanticTypeContractSpec extends AnyWordSpec with Matchers 
       packagepath.resolve("value")
     )
 
-    roots.flatMap(_scala_sources)
+    roots.flatMap { root =>
+      val sources = _scala_sources(root)
+      withClue(s"generated Scala sources under $root: ") {
+        sources should not be empty
+      }
+      sources
+    }
   }
 
   private def _scala_sources(directory: Path): Vector[Path] = {

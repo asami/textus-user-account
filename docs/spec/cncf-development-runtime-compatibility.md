@@ -1,12 +1,12 @@
 # User Account development runtime compatibility
 
 Status: development contract; execution and delivery evidence are recorded separately.
-Date: 2026-11-06.
+Date: 2026-12-17.
 
 ## Identity and generation contract
 
-UserAccount `0.6.2-SNAPSHOT` targets CNCF `0.5.3-SNAPSHOT` and Cozy
-`0.3.3-SNAPSHOT` using the SimpleModeler `1.1.27-SNAPSHOT` backend.
+UserAccount `0.6.2-SNAPSHOT` targets CNCF `0.5.7` and Cozy
+`0.3.5` using SimpleModeler `1.1.29`, SimpleModeling Model `0.2.2` and sbt-cozy `0.1.18`.
 `project.yaml` owns component identity, compile dependencies
 and generation versions. The build selects that Cozy runtime through its normal
 resolver and passes the same declared generation pair. Source descriptor, ABI,
@@ -21,7 +21,7 @@ from ordinary generation; it must not be patched by hand. An incompatible
 generator requires delivery by that producer's owner before CAR qualification.
 
 Generation provenance must identify the selected CNCF and Cozy versions, the
-actual SimpleModeler backend version exactly as `1.1.27-SNAPSHOT`, original CML
+actual SimpleModeler backend version exactly as `1.1.29`, original CML
 source and generated artifacts. A nonempty backend version does not establish
 the selected backend; ordinary generation must produce this provenance.
 The runtime descriptor, generation provenance and packaged copies are retained
