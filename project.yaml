@@ -10,7 +10,7 @@ project:
     name: UserAccount
     className: UserAccountComponent
     displayName: Textus User Account
-    version: 0.6.2-SNAPSHOT
+    version: 0.6.2
     config:
       textus.server.default-port: "18001"
   summary: User account and authentication component for Textus applications.
@@ -38,6 +38,7 @@ build:
 generation:
   versions:
     cncf: "0.5.7"
+    simplemodeling-model: "0.2.2"
 
 publication:
   source_manifest:

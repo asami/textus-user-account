@@ -32,7 +32,10 @@ lazy val root = project
     scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked"),
     cozyGenerationVersionOverrides ++= Map(
       "generation.versions.cncf" -> UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "generation.versions.cncf"),
-      "generation.versions.cozy" -> UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "build.cozyVersion")
+      "generation.versions.cozy" -> UserAccountProjectYamlBuild.requiredValue(cozyProjectMetadata.value, "build.cozyVersion"),
+      "generation.versions.simplemodeling-model" -> UserAccountProjectYamlBuild.requiredValue(
+        cozyProjectMetadata.value, "generation.versions.simplemodeling-model"
+      )
     ),
     versionScheme := Some("early-semver"),
     Test / fork := false,

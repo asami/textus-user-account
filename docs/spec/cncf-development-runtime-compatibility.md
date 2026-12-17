@@ -5,7 +5,7 @@ Date: 2026-12-17.
 
 ## Identity and generation contract
 
-UserAccount `0.6.2-SNAPSHOT` targets CNCF `0.5.7` and Cozy
+UserAccount `0.6.2` targets CNCF `0.5.7` and Cozy
 `0.3.5` using SimpleModeler `1.1.29`, SimpleModeling Model `0.2.2` and sbt-cozy `0.1.18`.
 `project.yaml` owns component identity, compile dependencies
 and generation versions. The build selects that Cozy runtime through its normal
